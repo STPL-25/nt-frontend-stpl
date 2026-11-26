@@ -609,6 +609,8 @@ export async function createPOApprovalPdfDocument(
   const otherGstPct = chargeAmount('other_charges_gst_pct');
   const freightGst = freightAmount * (freightGstPct / 100);
   const otherGst = otherAmount * (otherGstPct / 100);
+  // "To Pay" freight is paid by the receiver directly (nothing billed); only a note is printed for it.
+  const freightToPay = String(firstValue([poHeader, quotation ?? {}], ['freight_type']) ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_') === 'TO_PAY';
   const grandTotal = itemsGrandTotal + freightAmount + freightGst + otherAmount + otherGst;
   const discountTotal = items.reduce((sum, item) => sum + itemDiscount(item), 0);
 
@@ -777,6 +779,7 @@ export async function createPOApprovalPdfDocument(
     totalRows.push(['Freight Charges', formatMoney(freightAmount)]);
     if (freightGstPct > 0) totalRows.push([`GST on Freight (${formatQuantity(freightGstPct)}%)`, formatMoney(freightGst)]);
   }
+  if (freightToPay && freightAmount <= 0) totalRows.push(['Freight', 'To Pay']);
   if (otherAmount > 0) {
     totalRows.push(['Other Charges', formatMoney(otherAmount)]);
     if (otherGstPct > 0) totalRows.push([`GST on Other (${formatQuantity(otherGstPct)}%)`, formatMoney(otherGst)]);

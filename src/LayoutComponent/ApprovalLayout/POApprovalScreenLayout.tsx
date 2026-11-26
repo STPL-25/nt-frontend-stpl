@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { useAppState } from '@/imports';
 import SidebarDetailLayout from '@/LayoutComponent/SidebarDetailLayout';
-import { calcChargesTotal } from '@/Application/PurchaseOrder/PurchaseTeam/helpers';
+import { calcChargesTotal, FREIGHT_TO_PAY_TEXT } from '@/Application/PurchaseOrder/PurchaseTeam/helpers';
 import ApprovalActionDialog from '@/LayoutComponent/ApprovalLayout/ApprovalActionDialog';
 import {
   ApprovalStepper, Callout, DecisionButtons, DetailEmptyState, DetailHero, Fact, FactGrid, Panel,
@@ -374,6 +374,12 @@ function QuotationPanel({ quotation, index, onSelect, selecting }: {
               <div className="flex justify-between gap-3">
                 <dt className="text-muted-foreground">Freight{charges.freightGst > 0 && <span className="text-xs"> (+ GST {formatINR(charges.freightGst)})</span>}</dt>
                 <dd className="tabular-nums">+ {formatINR(charges.freight + charges.freightGst)}</dd>
+              </div>
+            )}
+            {charges.freightToPay && (
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Freight</dt>
+                <dd className="text-right">{FREIGHT_TO_PAY_TEXT}</dd>
               </div>
             )}
             {charges.other > 0 && (

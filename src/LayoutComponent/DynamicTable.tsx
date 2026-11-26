@@ -42,6 +42,24 @@ type HeaderDef = {
   disabled?: boolean;
 };
 
+/**
+ * A master that needs more than a flat grid of inputs (live lookups, dependent fields, its own
+ * validation) can pass its own form as `customForm`. It replaces the body of the Add / Edit
+ * dialogs; the table, search, sort, paging, Excel import and delete all stay as they are.
+ * The form owns its validation and calls onSubmit(values) when the user saves.
+ */
+export type MasterFormProps = {
+  mode: "add" | "edit";
+  title: string;
+  /** The row being edited (null when adding). */
+  initialData: RowData | null;
+  /** The rows currently in the table, for duplicate checks. */
+  existingRows: RowData[];
+  saving: boolean;
+  onSubmit: (values: RowData) => void | Promise<void>;
+  onCancel: () => void;
+};
+
 type DynamicTableProps = {
   headers?: HeaderDef[];
   data?: RowData[];
@@ -58,6 +76,7 @@ type DynamicTableProps = {
   canCreate?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
+  customForm?: React.ComponentType<MasterFormProps>;
 };
 
 /* ── Component ────────────────────────────────────────────── */
@@ -77,6 +96,7 @@ const DynamicTable: React.FC<DynamicTableProps> = ({
   canCreate = true,
   canEdit = true,
   canDelete = true,
+  customForm: CustomForm,
 }) => {
   const { userData, setFormData } = useAppState();
   const { postData, loading: isAdding } = usePost();
@@ -243,7 +263,8 @@ const DynamicTable: React.FC<DynamicTableProps> = ({
 
   /* ── CRUD ── */
   const handleAddSave = async (fd: RowData) => {
-    const missing = getMissingRequiredLabels(fd);
+    // A custom form checks its own fields (and the server re-checks them all).
+    const missing = CustomForm ? [] : getMissingRequiredLabels(fd);
     if (missing.length > 0) {
       toast.error(`Fill in the required fields: ${missing.join(", ")}`);
       return;
@@ -274,7 +295,7 @@ const DynamicTable: React.FC<DynamicTableProps> = ({
 
   const handleEditSave = async (fd: RowData) => {
     if (!editingItem) return;
-    const missing = getMissingRequiredLabels(fd);
+    const missing = CustomForm ? [] : getMissingRequiredLabels(fd);
     if (missing.length > 0) {
       toast.error(`Fill in the required fields: ${missing.join(", ")}`);
       return;
@@ -694,33 +715,52 @@ const DynamicTable: React.FC<DynamicTableProps> = ({
 
       {/* ── Add Modal ── */}
       <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent
+          // sm:max-w-* - DialogContent's own sm:max-w-lg beats a bare max-w-*.
+          className={CustomForm ? "sm:max-w-4xl max-h-[92vh] overflow-y-auto" : "max-w-3xl max-h-[90vh] overflow-y-auto"}
+          // A long custom form must not be lost to a stray click outside it.
+          onInteractOutside={CustomForm ? (e) => e.preventDefault() : undefined}
+        >
           <DialogHeader>
             <DialogTitle>Add New — {title}</DialogTitle>
           </DialogHeader>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
-            {formHeaders.map((h) => (
-              <CustomInputField
-                key={h.field}
-                field={h.field}
-                label={h.label}
-                type={h.type || "text"}
-                require={h.require || false}
-                options={h.options || []}
-                disabled={h.disabled}
-                value={formState[h.field] || ""}
-                onChange={(value) => handleFieldChange(h.field, value)}
-              />
-            ))}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowAddModal(false)}>
-              Cancel
-            </Button>
-            <Button onClick={() => handleAddSave(formState)} disabled={isAdding || !isAddFormValid}>
-              {isAdding ? "Saving…" : "Save"}
-            </Button>
-          </DialogFooter>
+          {CustomForm ? (
+            <CustomForm
+              mode="add"
+              title={title}
+              initialData={null}
+              existingRows={tableData}
+              saving={isAdding}
+              onSubmit={handleAddSave}
+              onCancel={() => setShowAddModal(false)}
+            />
+          ) : (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
+                {formHeaders.map((h) => (
+                  <CustomInputField
+                    key={h.field}
+                    field={h.field}
+                    label={h.label}
+                    type={h.type || "text"}
+                    require={h.require || false}
+                    options={h.options || []}
+                    disabled={h.disabled}
+                    value={formState[h.field] || ""}
+                    onChange={(value) => handleFieldChange(h.field, value)}
+                  />
+                ))}
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setShowAddModal(false)}>
+                  Cancel
+                </Button>
+                <Button onClick={() => handleAddSave(formState)} disabled={isAdding || !isAddFormValid}>
+                  {isAdding ? "Saving…" : "Save"}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -729,36 +769,56 @@ const DynamicTable: React.FC<DynamicTableProps> = ({
         open={showEditModal}
         onOpenChange={(open) => { setShowEditModal(open); if (!open) setEditingItem(null); }}
       >
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent
+          className={CustomForm ? "sm:max-w-4xl max-h-[92vh] overflow-y-auto" : "max-w-3xl max-h-[90vh] overflow-y-auto"}
+          onInteractOutside={CustomForm ? (e) => e.preventDefault() : undefined}
+        >
           <DialogHeader>
             <DialogTitle>Edit — {title}</DialogTitle>
           </DialogHeader>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
-            {formHeaders.map((h) => (
-              <CustomInputField
-                key={h.field}
-                field={h.field}
-                label={h.label}
-                type={h.type || "text"}
-                require={h.require || false}
-                options={h.options || []}
-                disabled={h.disabled}
-                value={formState[h.field] || ""}
-                onChange={(value) => handleFieldChange(h.field, value)}
+          {CustomForm ? (
+            editingItem && (
+              <CustomForm
+                key={String(getRowId(editingItem))}
+                mode="edit"
+                title={title}
+                initialData={editingItem}
+                existingRows={tableData}
+                saving={isUpdating}
+                onSubmit={handleEditSave}
+                onCancel={() => { setShowEditModal(false); setEditingItem(null); }}
               />
-            ))}
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => { setShowEditModal(false); setEditingItem(null); }}
-            >
-              Cancel
-            </Button>
-            <Button onClick={() => handleEditSave(formState)} disabled={isUpdating || !isEditFormValid}>
-              {isUpdating ? "Updating…" : "Update"}
-            </Button>
-          </DialogFooter>
+            )
+          ) : (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
+                {formHeaders.map((h) => (
+                  <CustomInputField
+                    key={h.field}
+                    field={h.field}
+                    label={h.label}
+                    type={h.type || "text"}
+                    require={h.require || false}
+                    options={h.options || []}
+                    disabled={h.disabled}
+                    value={formState[h.field] || ""}
+                    onChange={(value) => handleFieldChange(h.field, value)}
+                  />
+                ))}
+              </div>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => { setShowEditModal(false); setEditingItem(null); }}
+                >
+                  Cancel
+                </Button>
+                <Button onClick={() => handleEditSave(formState)} disabled={isUpdating || !isEditFormValid}>
+                  {isUpdating ? "Updating…" : "Update"}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 

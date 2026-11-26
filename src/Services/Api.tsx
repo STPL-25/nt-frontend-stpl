@@ -71,9 +71,19 @@ export const apiPublicKycResubmitSave = baseUrl + "/api/public_kyc/resubmit/save
 export const apiKycResubmitSend = baseUrl + "/api/kyc/resubmit/send";
 export const apiKycResubmitStatus = (kycId: number | string) => baseUrl + `/api/kyc/resubmit/status/${kycId}`;
 
+// Supplier onboarding links (backend sql/164): staff choose the companies and send a supplier a private link; /supplier_onboarding opens it.
+// The public call carries the link's encrypted token in the body - never in the URL.
+export const apiPublicOnboardingOpen = baseUrl + "/api/public_kyc/onboarding/open";
+export const apiOnboardingLinks = baseUrl + "/api/kyc/onboarding/links";
+export const apiOnboardingSend = baseUrl + "/api/kyc/onboarding/send";
+export const apiOnboardingResend = baseUrl + "/api/kyc/onboarding/resend";
+export const apiOnboardingRevoke = baseUrl + "/api/kyc/onboarding/revoke";
+
 // Common Masters
 export const apiFetchCommonMaster = baseUrl + "/api/common_master/";
 export const getAllRequiredMasterForOptions = baseUrl + "/api/common_master/getRequiredMasterForOptions";
+// Keyword search for product pickers: returns only the matching products (max 50) instead of the whole list.
+export const apiSearchProductOptions = baseUrl + "/api/common_master/searchProductOptions";
 export const apiPostCommonMaster   = (master: string) => `${baseUrl}/api/common_master/${master}`;
 export const apiUpdateCommonMaster = (master: string, id: string | number) => `${baseUrl}/api/common_master/${master}/${id}`;
 export const apiDeleteCommonMaster = (master: string, id: string | number) => `${baseUrl}/api/common_master/${master}/${id}`;
@@ -97,6 +107,17 @@ export const apiMarkNotificationRead = (id: string) => `${baseUrl}/api/notificat
 export const apiMarkAllNotificationsRead = baseUrl + "/api/notifications/read-all";
 export const apiRemoveNotification = (id: string) => `${baseUrl}/api/notifications/${id}`;
 export const apiClearReadNotifications = baseUrl + "/api/notifications/read";
+// Browser alerts (Web Push) - notification-service /api/notifications/push/*
+export const apiPushPublicKey   = baseUrl + "/api/notifications/push/public-key";
+export const apiPushSubscribe   = baseUrl + "/api/notifications/push/subscribe";
+export const apiPushUnsubscribe = baseUrl + "/api/notifications/push/unsubscribe";
+export const apiPushTest        = baseUrl + "/api/notifications/push/test";
+// Scheduled notifications (Notification Schedules screen) - notification-service /api/notifications/schedules/*
+export const apiNotificationSchedules       = baseUrl + "/api/notifications/schedules";
+export const apiNotificationScheduleLookups = baseUrl + "/api/notifications/schedules/lookups";
+export const apiNotificationSchedule        = (id: number) => `${baseUrl}/api/notifications/schedules/${id}`;
+export const apiNotificationScheduleActive  = (id: number) => `${baseUrl}/api/notifications/schedules/${id}/active`;
+export const apiNotificationScheduleTest    = (id: number) => `${baseUrl}/api/notifications/schedules/${id}/test`;
 
 // Master Items (legacy)
 export const apiGetMasterItems = baseUrl + "/api/MasterItems";
@@ -230,6 +251,8 @@ export const purchaseTeamUpdateQuotation = baseUrl + "/api/purchase_team/updateS
 export const purchaseTeamGetQuotations = (prBasicSno: number,pr_no: string) =>
   `${baseUrl}/api/purchase_team/getSupplierQuotations/${prBasicSno}/${pr_no}`;
 export const purchaseTeamGetQuotationSupplyInfo = baseUrl + "/api/purchase_team/getQuotationSupplyInfo";
+// Is a Purchase Order approval workflow configured for a company/division/branch/department? (quotation + RFQ need one)
+export const purchaseTeamCheckPoWorkflow = baseUrl + "/api/purchase_team/checkPoWorkflow";
 export const purchaseTeamSelectQuotation = baseUrl + "/api/purchase_team/selectQuotation";
 export const purchaseTeamCreatePO = baseUrl + "/api/purchase_team/createPOFromQuotation";
 export const purchaseTeamSendPOEmail = baseUrl + "/api/purchase_team/sendPOEmail";

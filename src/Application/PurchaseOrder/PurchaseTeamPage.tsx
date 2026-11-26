@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import {
-  ClipboardCheck, Scissors,
+  ClipboardCheck, Scissors, AlertTriangle,
 } from 'lucide-react';
 import SidebarDetailLayout from '@/LayoutComponent/SidebarDetailLayout';
 import { DetailEmptyState, DetailHero, StatusPill } from '@/CustomComponent/ServiceComponents/ServiceParts';
@@ -24,6 +24,7 @@ import {
   purchaseTeamGetRfqs,
   purchaseTeamGetRfqSupplierContacts,
 } from '@/Services/Api';
+import { getErrorMessage } from '@/lib/errors';
 import { useAppState } from '@/globalState/hooks/useAppState';
 import { usePermissions } from '@/globalState/hooks/usePermissions';
 import { encryptFormMeta } from '@/Services/apiCrypto';
@@ -56,6 +57,7 @@ import CreatePODialog from './PurchaseTeam/CreatePODialog';
 import RfqSendDialog, { type RfqSendBody } from './PurchaseTeam/RfqSendDialog';
 import RfqPanel from './PurchaseTeam/RfqPanel';
 import RfqResponseDialog from './PurchaseTeam/RfqResponseDialog';
+import { usePoWorkflowCheck } from './PurchaseTeam/usePoWorkflowCheck';
 
 // A confirmed PO-confirmation line as an (unpriced) quotation / RFQ line.
 const confirmItemToQuotationItem = (it: POConfirmItem): QuotationItem => ({
@@ -190,6 +192,11 @@ const PurchaseTeamPage: React.FC = () => {
     setRfqs(Array.isArray(rows) ? rows : []);
   }, [rfqsRaw]);
 
+  // A PR whose quotation is already submitted skips Step 1 and opens on Step 2.
+  const quotationAlreadySubmitted =
+    ['1', 'true', 'y'].includes(String(selectedPR?.isQuotationSubmitted ?? '').toLowerCase());
+  const isStep2Unlocked = quotationAlreadySubmitted || (!!confirmedData && !editingConfirm);
+
   const rfqContacts = useMemo<Record<number, RfqSupplierContact>>(() => {
     const rows: RfqSupplierContact[] = (rfqContactsRaw as any)?.decrypted?.data ?? (rfqContactsRaw as any)?.data ?? [];
     return Object.fromEntries((Array.isArray(rows) ? rows : []).map(r => [r.vendor_sno, r]));
@@ -274,14 +281,53 @@ const PurchaseTeamPage: React.FC = () => {
         other_charges: Number(row.other_charges ?? 0),
         freight_gst_pct: Number(row.freight_gst_pct ?? 0),
         other_charges_gst_pct: Number(row.other_charges_gst_pct ?? 0),
+        freight_type: String(row.freight_type ?? '').toUpperCase() === 'TO_PAY' ? 'TO_PAY' : 'PAY',
         is_msme: row.is_msme ?? null,
         msme_type: row.msme_type ?? null,
         is_intrastate: row.is_intrastate ?? null,
         rfq_sno: row.rfq_sno ?? null,
         rfq_response_sno: row.rfq_response_sno ?? null,
+        // the org it was raised (and its approval workflow looked up) under
+        com_sno: row.com_sno ?? undefined,
+        div_sno: row.div_sno ?? undefined,
+        brn_sno: row.brn_sno ?? undefined,
+        dept_sno: row.dept_sno ?? undefined,
       } as Quotation;
     });
   }, [quotationsRaw]);
+
+  // The org a quotation / RFQ for this PR is raised under - and so whose Purchase Order approval workflow applies:
+  //  1. the billing org confirmed in Step 1 (it can differ from the PR's own);
+  //  2. else, the org this PR's existing quotations were already raised under. Step 1's choice lives in page memory
+  //     only, so after a reload (or on a later visit, when Step 1 is skipped) it is recovered from them - otherwise a
+  //     second quotation would fall back to the PR's original org and be approved under a different workflow;
+  //  3. else the PR's own org.
+  const quotedScope = useMemo(() => {
+    const q = existingQuotations.find(x => x.com_sno && x.div_sno && x.brn_sno && x.dept_sno);
+    return q ? { com_sno: q.com_sno, div_sno: q.div_sno, brn_sno: q.brn_sno, dept_sno: q.dept_sno } : null;
+  }, [existingQuotations]);
+
+  const billingFor = (pr?: PRRecord | null) => {
+    if (confirmedData?.billing_com_sno) {
+      return {
+        com_sno: confirmedData.billing_com_sno,
+        div_sno: confirmedData.billing_div_sno ?? pr?.div_sno,
+        brn_sno: confirmedData.billing_brn_sno ?? pr?.brn_sno,
+        dept_sno: confirmedData.billing_dept_sno ?? pr?.dept_sno,
+      };
+    }
+    return quotedScope ?? { com_sno: pr?.com_sno, div_sno: pr?.div_sno, brn_sno: pr?.brn_sno, dept_sno: pr?.dept_sno };
+  };
+
+  // Purchase Order approval workflow for that scope. Without one the quotation can never be saved
+  // (sp_nt_CreateSupplierQuotation, error 52112) and an RFQ can never be taken as final. status null = unknown
+  // (loading, or the check could not run) - that never blocks; the server enforces the rule too.
+  // Only checked once Step 2 (where Quote / RFQ live) is open: before that, Step 1's own Confirm & Save button runs the
+  // same check on the billing org being picked - see POConfirmStep - so it is not asked twice. Until the quotations have
+  // arrived we do not know their org yet, so nothing is checked (and nothing flashes).
+  const { status: poWorkflow, setStatus: setPoWorkflow } = usePoWorkflowCheck(
+    selectedPR && isStep2Unlocked && (!!confirmedData || quotationsRaw != null) ? billingFor(selectedPR) : null,
+  );
 
   // Sync PO confirmation data from fetch result
   useEffect(() => {
@@ -388,9 +434,18 @@ const PurchaseTeamPage: React.FC = () => {
 
   // ── Quotation handlers ────────────────────────────────────────────────────
 
+  // True (and tells the buyer why) when no PO approval workflow exists for this scope: both "Add quotation" and "Send RFQ"
+  // would otherwise lead nowhere.
+  const blockedByMissingPoWorkflow = (): boolean => {
+    if (!poWorkflow || poWorkflow.configured) return false;
+    toast.error(poWorkflow.message ?? 'No Purchase Order approval workflow is configured for this PR.', { duration: 10000 });
+    return true;
+  };
+
   // splitGroup: undefined = main/all items, 0 = ungrouped items only, N = specific group N
   const handleOpenQuotation = (vendor: Vendor, splitGroup?: number) => {
     if (!selectedPR && poGroups.length === 0) { toast.error('Select a PR first'); return; }
+    if (blockedByMissingPoWorkflow()) return;
     setEditingQuotation(null);
     setSelectedVendor(vendor);
     setQuotationSplitGroup(splitGroup);
@@ -469,6 +524,7 @@ const PurchaseTeamPage: React.FC = () => {
   const handleOpenRfq = (picked: Vendor[], splitGroup?: number) => {
     if (!selectedPR) { toast.error('Select a PR first'); return; }
     if (picked.length === 0) { toast.error('Tick at least one supplier'); return; }
+    if (blockedByMissingPoWorkflow()) return;
     const items = rfqItemsFor(splitGroup);
     if (items.length === 0) { toast.error('There are no items to request a quotation for'); return; }
     setRfqDialog({ vendors: picked, items, splitGroup });
@@ -480,10 +536,7 @@ const PurchaseTeamPage: React.FC = () => {
       pr_basic_sno: selectedPR.pr_basic_sno,
       pr_no: getPRDisplayNo(selectedPR),
       ...(rfqDialog?.splitGroup !== undefined && { split_group: rfqDialog.splitGroup }),
-      com_sno: confirmedData?.billing_com_sno ?? selectedPR.com_sno,
-      div_sno: confirmedData?.billing_div_sno ?? selectedPR.div_sno,
-      brn_sno: confirmedData?.billing_brn_sno ?? selectedPR.brn_sno,
-      dept_sno: confirmedData?.billing_dept_sno ?? selectedPR.dept_sno,
+      ...billingFor(selectedPR), // com / div / brn / dept the RFQ (and the quotation taken from it) is raised under
       response_due_date: body.response_due_date,
       notes: body.notes,
       vendor_snos: body.vendor_snos,
@@ -501,29 +554,28 @@ const PurchaseTeamPage: React.FC = () => {
     setRfqRefreshKey(k => k + 1);
   };
 
-  const handleSubmitQuotation = async (form: QuotationFormState, items: QuotationItem[], file: File | null) => {
-    if (!selectedPR && poGroups.length === 0) return;
-    if (!selectedVendor) return;
-    if (!form.quotation_ref_no.trim()) { toast.error('Quotation reference number required'); return; }
-    if (!form.valid_upto) { toast.error('Valid upto date required'); return; }
-    if (items.length === 0) { toast.error('Select at least one item for this quotation'); return; }
-    if (items.some(it => it.unit_price <= 0)) { toast.error('Enter unit price for all selected items'); return; }
+  // Resolves true once the quotation is saved, false when it was NOT (validation, or the server refused). The dialog
+  // stays open on false so what the buyer typed is not lost and a failure cannot be mistaken for a success.
+  const handleSubmitQuotation = async (form: QuotationFormState, items: QuotationItem[], file: File | null): Promise<boolean> => {
+    if (!selectedPR && poGroups.length === 0) return false;
+    if (!selectedVendor) return false;
+    if (!form.quotation_ref_no.trim()) { toast.error('Quotation reference number required'); return false; }
+    if (!form.valid_upto) { toast.error('Valid upto date required'); return false; }
+    if (items.length === 0) { toast.error('Select at least one item for this quotation'); return false; }
+    if (items.some(it => it.unit_price <= 0)) { toast.error('Enter unit price for all selected items'); return false; }
     const warrantyAmcError = items.map(warrantyAmcIssue).find(Boolean);
-    if (warrantyAmcError) { toast.error(warrantyAmcError); return; }
-    if (Number(form.freight_charges) < 0 || Number(form.other_charges) < 0) { toast.error('Freight / other charges cannot be negative'); return; }
-    if ([form.freight_gst_pct, form.other_charges_gst_pct].some(p => Number(p) < 0 || Number(p) > 100)) { toast.error('Charges GST % must be between 0 and 100'); return; }
+    if (warrantyAmcError) { toast.error(warrantyAmcError); return false; }
+    if (Number(form.freight_charges) < 0 || Number(form.other_charges) < 0) { toast.error('Freight / other charges cannot be negative'); return false; }
+    if ([form.freight_gst_pct, form.other_charges_gst_pct].some(p => Number(p) < 0 || Number(p) > 100)) { toast.error('Charges GST % must be between 0 and 100'); return false; }
 
     const prBasicSno = selectedPR?.pr_basic_sno ?? poGroups[0]?.sourcePRs[0];
-    if (!prBasicSno) return;
+    if (!prBasicSno) return false;
 
     const payload = {
       pr_basic_sno: prBasicSno,
       pr_no: selectedPR ? getPRDisplayNo(selectedPR) : undefined,
       vendor_sno: selectedVendor.kyc_basic_info_sno ?? selectedVendor.vendor_sno,
-      com_sno: confirmedData?.billing_com_sno ?? selectedPR?.com_sno,
-      div_sno: confirmedData?.billing_div_sno ?? selectedPR?.div_sno,
-      brn_sno: confirmedData?.billing_brn_sno ?? selectedPR?.brn_sno,
-      dept_sno: confirmedData?.billing_dept_sno ?? selectedPR?.dept_sno,
+      ...billingFor(selectedPR), // com / div / brn / dept: the PO approval workflow is looked up for THIS org
       ...form,
       items,
       ...(quotationSplitGroup !== undefined && { split_group: quotationSplitGroup }),
@@ -554,13 +606,15 @@ const PurchaseTeamPage: React.FC = () => {
       toast.success(isEdit ? 'Supplier quotation updated' : 'Supplier quotation created');
       setShowQuotationDialog(false);
       setQuotationsRefreshKey(k => k + 1);
+      return true;
     } catch (err: any) {
-      const msg = err?.response?.data?.error ?? (isEdit ? 'Failed to update quotation' : 'Failed to create quotation');
-      if (msg.toLowerCase().includes('database error')) {
-        toast.warning('Quotation data recorded. SP may not be deployed yet.');
-      } else {
-        toast.error(msg);
-      }
+      // Show what actually went wrong. (This used to turn any "Database error" into a "Quotation data recorded"
+      // warning, which was untrue - nothing had been saved.)
+      const msg = getErrorMessage(err, isEdit ? 'Failed to update quotation' : 'Failed to create quotation');
+      toast.error(msg, { duration: 10000 });
+      // The pre-flight could not tell us up front: show the same banner now.
+      if (err?.response?.data?.code === 'NO_PO_WORKFLOW') setPoWorkflow({ configured: false, message: msg });
+      return false;
     }
   };
 
@@ -615,9 +669,13 @@ const PurchaseTeamPage: React.FC = () => {
       : null);
     if (!basePR) { toast.error('No PR context found'); throw new Error('No PR context found'); }
 
-    const billingComSno = confirmedData?.billing_com_sno ?? basePR.com_sno;
-    const billingDivSno = confirmedData?.billing_div_sno ?? basePR.div_sno;
-    const billingBrnSno = confirmedData?.billing_brn_sno ?? basePR.brn_sno;
+    const billing = billingFor(basePR);
+    const billingComSno = billing.com_sno;
+    const billingDivSno = billing.div_sno;
+    const billingBrnSno = billing.brn_sno;
+    // The PO is saved under the billing org like the quotation was approved under it - department included. With no
+    // billing org known (neither confirmed nor recovered from quotations) each PR keeps its own department.
+    const billingDeptSno = confirmedData?.billing_com_sno || quotedScope ? billing.dept_sno : undefined;
 
     try {
       let createdPOResponse: unknown = null;
@@ -634,7 +692,7 @@ const PurchaseTeamPage: React.FC = () => {
             com_sno: billingComSno,
             div_sno: billingDivSno,
             brn_sno: billingBrnSno,
-            dept_sno: groupPR.dept_sno,
+            dept_sno: billingDeptSno ?? groupPR.dept_sno,
             budget_sno: groupPR.budget_sno,
             budget_code: groupPR.budget_code,
             priority_sno: groupPR.priority_sno,
@@ -657,7 +715,7 @@ const PurchaseTeamPage: React.FC = () => {
           com_sno: billingComSno,
           div_sno: billingDivSno,
           brn_sno: billingBrnSno,
-          dept_sno: basePR.dept_sno,
+          dept_sno: billingDeptSno ?? basePR.dept_sno,
           budget_sno: basePR.budget_sno,
           budget_code: basePR.budget_code,
           priority_sno: basePR.priority_sno,
@@ -708,10 +766,7 @@ const PurchaseTeamPage: React.FC = () => {
   }, [confirmedSplitGroups, selectedPR]);
 
   // ── Whether Step 2 (supplier/quotation) is unlocked ───────────────────────
-  // A PR whose quotation is already submitted skips Step 1 and opens on Step 2.
-  const quotationAlreadySubmitted =
-    ['1', 'true', 'y'].includes(String(selectedPR?.isQuotationSubmitted ?? '').toLowerCase());
-  const isStep2Unlocked = quotationAlreadySubmitted || (!!confirmedData && !editingConfirm);
+  // (quotationAlreadySubmitted / isStep2Unlocked are defined above, next to the PO workflow check that uses them.)
 
   // ═══════════════════════════════════════════════════════════════════════════
   // RENDER
@@ -787,6 +842,18 @@ const PurchaseTeamPage: React.FC = () => {
                   Supplier &amp; Quotation
                 </div>
               </div>
+
+              {/* ── No PO approval workflow for this scope: quotations / RFQs cannot be raised ── */}
+              {/* Before step 1 is confirmed, its Confirm & Save button carries the same message. */}
+              {isStep2Unlocked && poWorkflow && !poWorkflow.configured && (
+                <div role="alert" className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">
+                  <AlertTriangle size={18} className="mt-0.5 shrink-0 text-destructive" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-destructive">Quotations and RFQs are blocked for this PR</p>
+                    <p className="text-muted-foreground">{poWorkflow.message}</p>
+                  </div>
+                </div>
+              )}
 
               {/* ── Special Agreement suppliers (only for lines an approved agreement covers) ── */}
               {!quotationAlreadySubmitted && canCreate("PurchaseTeamPage") && (
@@ -891,7 +958,7 @@ const PurchaseTeamPage: React.FC = () => {
         defaultQuotationRefNo={defaultQuotationRefNo}
         vendor={selectedVendor}
         editing={editingQuotation}
-        comSno={confirmedData?.billing_com_sno ?? selectedPR?.com_sno}
+        comSno={billingFor(selectedPR).com_sno}
         onSubmit={handleSubmitQuotation}
       />
 
@@ -929,12 +996,7 @@ const PurchaseTeamPage: React.FC = () => {
         selectedPR={selectedPR}
         selectedQuotation={selectedQuotation}
         onCreatePO={handleCreatePO}
-        poScope={{
-          com_sno: confirmedData?.billing_com_sno ?? selectedPR?.com_sno,
-          div_sno: confirmedData?.billing_div_sno ?? selectedPR?.div_sno,
-          brn_sno: confirmedData?.billing_brn_sno ?? selectedPR?.brn_sno,
-          dept_sno: selectedPR?.dept_sno,
-        }}
+        poScope={billingFor(selectedPR)}
       />
     </>
   );

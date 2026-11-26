@@ -18,6 +18,7 @@ import { downloadExcelTemplate, parseExcelFile } from '@/utils/excelUtils';
 import { FormSection, PageHeader } from '@/CustomComponent/PageComponents';
 import { CustomInputField } from '@/CustomComponent/InputComponents/CustomInputField';
 import { usePRBasicInfoFields, usePRItemDetailsFields, type PRItemType } from '@/FieldDatas/PRData';
+import { fetchAllProductOptions, fetchProductsByIds, getKnownProduct } from '@/utils/productSearch';
 import axios from 'axios';
 import {
   createPrRecord,
@@ -201,7 +202,12 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
 
     setImportingItems(true);
     try {
-      const { rows, errors } = await parseExcelFile(file, excelItemFields);
+      // The Product dropdown no longer holds the product list, but an import must map every product name in the
+      // sheet to its id — so load the full list now, once, for this explicit action only.
+      const allProducts = await fetchAllProductOptions();
+      const importFields = excelItemFields.map((f) => (f.field === 'prod_sno' ? { ...f, options: allProducts } : f));
+
+      const { rows, errors } = await parseExcelFile(file, importFields);
 
       if (errors.length > 0) errors.forEach((err) => toast.error(err));
 
@@ -215,7 +221,7 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
 
         // Resolve _name display fields from options so the table shows labels, not raw IDs
         const resolvedNames: Record<string, any> = {};
-        excelItemFields.forEach((f) => {
+        importFields.forEach((f) => {
           if (f.options && f.options.length > 0 && row[f.field] !== undefined && row[f.field] !== '') {
             const match = f.options.find((o) => String(o.value) === String(row[f.field]));
             if (match) resolvedNames[resolveNameField(f.field)] = match.label;
@@ -416,10 +422,9 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
 
       // When product is selected, auto-fill UOM from product data (if available)
       if (fieldName === 'prod_sno' && value) {
-        const prodField = itemDetailsFields.find((f) => f.field === 'prod_sno');
-        const selectedProduct = (prodField?.options as any[])?.find(
-          (opt) => String(opt.value) === String(value)
-        );
+        // Products come from the server search, so the chosen one is looked up among those already received
+        // (the dropdown returned it a moment ago) rather than in a downloaded list.
+        const selectedProduct = getKnownProduct(value);
         if (selectedProduct) {
           updated.prod_name = selectedProduct.label;
           if (selectedProduct.uom_sno) {
@@ -456,12 +461,24 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
 
   // ── Item CRUD ─────────────────────────────────────────────────────────────
 
+  // An item loaded for editing (draft / saved row) names a product this page has not received from the server
+  // yet: look it up by id so the UOM ordering below still knows that product's own unit.
+  const [knownProductsVersion, setKnownProductsVersion] = useState(0);
+  useEffect(() => {
+    const id = currentItem.prod_sno;
+    if (!id || getKnownProduct(id)) return;
+    let cancelled = false;
+    fetchProductsByIds([id])
+      .then(() => { if (!cancelled) setKnownProductsVersion((v) => v + 1); })
+      .catch(() => { /* cosmetic only: the unit list simply stays in master order */ });
+    return () => { cancelled = true; };
+  }, [currentItem.prod_sno]);
+
   // UOM dropdown order for the selected product: its own UOM first, then UOMs
   // related to it (same class, or its conversion unit), then everything else.
   const orderedUnitOptions = useMemo(() => {
     const uoms = ((itemDetailsFields.find((f) => f.field === 'unit_sno')?.options as any[]) ?? []);
-    const prods = ((itemDetailsFields.find((f) => f.field === 'prod_sno')?.options as any[]) ?? []);
-    const product = prods.find((p) => String(p.value) === String(currentItem.prod_sno));
+    const product = getKnownProduct(currentItem.prod_sno);
     if (!product?.uom_sno) return uoms;
     const own = uoms.find((u) => String(u.value) === String(product.uom_sno));
     const ownClass = own?.uom_class;
@@ -475,7 +492,7 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
       .map((u, i) => ({ u, i, r: rank(u) }))
       .sort((a, b) => a.r - b.r || a.i - b.i)
       .map((x) => x.u);
-  }, [itemDetailsFields, currentItem.prod_sno]);
+  }, [itemDetailsFields, currentItem.prod_sno, knownProductsVersion]);
 
   const inputItemFields = useMemo(
     () => itemDetailsFields.filter((f) => f.input),
@@ -1045,6 +1062,8 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
                           require={field.require}
                           type={field.type}
                           options={field.field === 'unit_sno' ? orderedUnitOptions : field.options}
+                          remoteSearch={field.remoteSearch}
+                          selectedLabel={field.type === 'search-select' ? currentItem[resolveNameField(field.field)] : undefined}
                           value={currentItem[field.field] ?? ''}
                           onChange={(value) => handleItemFieldChange(field.field, value)}
                           error={itemErrors[field.field]}

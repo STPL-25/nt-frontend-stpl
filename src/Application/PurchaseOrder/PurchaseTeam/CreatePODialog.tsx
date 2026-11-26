@@ -28,8 +28,8 @@ interface CreatePODialogProps {
   selectedPR: PRRecord | null;
   selectedQuotation: Quotation | null;
   onCreatePO: (form: POFormState) => Promise<unknown>;
-  // Scope the PO is actually saved under (billing company/division/branch +
-  // PR department); T&C must be resolved for this, not the PR's own scope.
+  // Scope the PO is actually saved under (the billing company/division/branch/
+  // department chosen in PO confirmation); T&C must be resolved for this, not the PR's own scope.
   poScope?: { com_sno?: number | string; div_sno?: number | string; brn_sno?: number | string; dept_sno?: number | string };
 }
 

@@ -15,6 +15,7 @@ export const invSvcCreateItem = `${base}/createItem`;
 export const invSvcUpdateItem = (item_sno: number) => `${base}/updateItem/${item_sno}`;
 export const invSvcDeleteItem = (item_sno: number) => `${base}/deleteItem/${item_sno}`;
 export const invSvcGetMovements = (item_sno: number) => `${base}/getMovements/${item_sno}`;
+export const invSvcGetBatches = (item_sno: number) => `${base}/getBatches/${item_sno}`;
 export const invSvcAdjustStock = `${base}/adjustStock`;
 export const invSvcGetStockSummary = `${base}/getStockSummary`;
 

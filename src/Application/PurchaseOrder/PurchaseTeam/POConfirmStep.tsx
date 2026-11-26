@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/select';
 import {
   FileText, Package, Scissors, CheckCircle2,
-  Building2, Calendar, Loader2, Info, CheckSquare, X,
+  Building2, Calendar, Loader2, Info, CheckSquare, X, AlertTriangle,
 } from 'lucide-react';
 import { useAppSelector } from '@/globalState/hooks/useAppState';
 import { selectCompanyHierarchy } from '@/globalState/features/hierarchyCompanyDetailsSlice';
@@ -20,6 +20,7 @@ import type { Company, Division, Branch } from '@/globalState/features/hierarchy
 import { useMasterOptions } from '@/hooks/ReUsableHook/useMasterOptions';
 import type { PRRecord, POConfirmItem, POConfirmationData } from './types';
 import { getPRDisplayNo, getPRItems, formatDate, formatINR, today } from './helpers';
+import { usePoWorkflowCheck } from './usePoWorkflowCheck';
 import { Provider } from 'react-redux';
 
 interface POConfirmStepProps {
@@ -164,22 +165,51 @@ console.log("selectedPR",selectedPR,globalDeptSno)
 
   // ── Submit ────────────────────────────────────────────────────────────────
   console.log(globalComSno,globalDivSno,globalBrnSno,globalDeptSno)
+  // The billing org this step would save - exactly what handleSave sends. A blank level means "same as the PR", but only
+  // while every level ABOVE it is still the PR's own. Once the company / division / branch is changed, the levels below
+  // belong to the NEW org and must be picked: falling back to the PR's old division / branch / department would build
+  // an organisation that does not exist and look up the wrong approval workflow.
+  const sameAs = (a: unknown, b: unknown) => String(a ?? '') === String(b ?? '');
+  const comSel = globalComSno || String(selectedPR.com_sno ?? '');
+  const comKept = sameAs(comSel, selectedPR.com_sno);
+  const divSel = globalDivSno || (comKept ? String(selectedPR.div_sno ?? '') : '');
+  const divKept = comKept && sameAs(divSel, selectedPR.div_sno);
+  const brnSel = globalBrnSno || (divKept ? String(selectedPR.brn_sno ?? '') : '');
+  const brnKept = divKept && sameAs(brnSel, selectedPR.brn_sno);
+  const deptSel = globalDeptSno || (brnKept ? String(selectedPR.dept_sno ?? '') : '');
+  const billingScope = { com_sno: comSel, div_sno: divSel, brn_sno: brnSel, dept_sno: deptSel };
+  const scopeIncomplete = !comSel || !divSel || !brnSel || !deptSel;
+  const billingChanged = !(brnKept && sameAs(deptSel, selectedPR.dept_sno));
+
+  const resetBillingToPR = () => {
+    setGlobalComSno(String(selectedPR.com_sno ?? ''));
+    setGlobalDivSno(String(selectedPR.div_sno ?? ''));
+    setGlobalBrnSno(String(selectedPR.brn_sno ?? ''));
+    setGlobalDeptSno(String(selectedPR.dept_sno ?? ''));
+  };
+
+  // A quotation / RFQ is raised against the billing org, and that needs the Purchase Order approval workflow of THAT
+  // company / division / branch / department - so Confirm & Save is only offered when one exists for it.
+  const poWf = usePoWorkflowCheck(billingScope);
+  // false only when the server said so. "Unknown" (check failed) does not block - the server refuses it later anyway.
+  const noPoWorkflow = poWf.status?.configured === false;
+
   const handleSave = async () => {
-    if (!requiredDate) return;
+    if (!requiredDate || scopeIncomplete || noPoWorkflow) return;
     const confirmData: POConfirmationData = {
       pr_basic_sno: selectedPR.pr_basic_sno!,
       required_date: requiredDate,
-      billing_com_sno: globalComSno || selectedPR.com_sno,
-      billing_div_sno: globalDivSno || selectedPR.div_sno || undefined,
-      billing_brn_sno: globalBrnSno || selectedPR.brn_sno || undefined,
-      billing_dept_sno: globalDeptSno || selectedPR.dept_sno || undefined,
+      billing_com_sno: billingScope.com_sno,
+      billing_div_sno: billingScope.div_sno,
+      billing_brn_sno: billingScope.brn_sno,
+      billing_dept_sno: billingScope.dept_sno,
       items: rows,
     };
     onConfirmed(confirmData);
   };
 
   const prNo = getPRDisplayNo(selectedPR);
-  const canSave = !!requiredDate && !saving;
+  const canSave = !!requiredDate && !saving && !scopeIncomplete && !poWf.loading && !noPoWorkflow;
   const selectedHaveGroup = rows.some(r => selectedIds.has(r.id) && r.split_group);
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -386,8 +416,17 @@ console.log("selectedPR",selectedPR,globalDeptSno)
               <Building2 size={14} />
               Billing Organisation &amp; Required Date
               <span className="text-[10px] font-normal text-blue-400 ml-1">
-                (optional — leave as-is to use PR values)
+                (optional — leave as-is to use PR values; if you change one, pick everything below it)
               </span>
+              {billingChanged && (
+                <button
+                  type="button"
+                  onClick={resetBillingToPR}
+                  className="ml-auto text-[11px] font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                >
+                  Reset to PR organisation
+                </button>
+              )}
             </div>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
               <div>
@@ -414,7 +453,7 @@ console.log("selectedPR",selectedPR,globalDeptSno)
                   disabled={!globalComSno}
                 >
                   <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="Same as PR" />
+                    <SelectValue placeholder={comKept ? 'Same as PR' : 'Select division'} />
                   </SelectTrigger>
                   <SelectContent>
                     {globalDivisions.map(d => (
@@ -431,7 +470,7 @@ console.log("selectedPR",selectedPR,globalDeptSno)
                   disabled={!globalDivSno}
                 >
                   <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="Same as PR" />
+                    <SelectValue placeholder={divKept ? 'Same as PR' : 'Select branch'} />
                   </SelectTrigger>
                   <SelectContent>
                     {globalBranches.map(b => (
@@ -448,7 +487,7 @@ console.log("selectedPR",selectedPR,globalDeptSno)
                   disabled={!globalBrnSno}
                 >
                   <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="Same as PR" />
+                    <SelectValue placeholder={brnKept ? 'Same as PR' : 'Select department'} />
                   </SelectTrigger>
                   <SelectContent>
                     {deptOptions.map((d: any) => (
@@ -669,10 +708,27 @@ console.log("selectedPR",selectedPR,globalDeptSno)
         </CardContent>
       </Card>
 
+      {/* No PO approval workflow for the billing org above: say why Confirm & Save is disabled */}
+      {noPoWorkflow && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-destructive" />
+          <div className="space-y-0.5">
+            <p className="font-semibold text-destructive">Cannot confirm — no approval workflow</p>
+            <p className="text-muted-foreground">{poWf.status?.message}</p>
+          </div>
+        </div>
+      )}
+
       {/* Save action */}
       <div className="flex items-center justify-end gap-3">
         {!requiredDate && (
           <p className="text-xs text-amber-600">Required date is mandatory</p>
+        )}
+        {scopeIncomplete && (
+          <p className="text-xs text-amber-600">Pick the division, branch and department of the new billing organisation</p>
+        )}
+        {!scopeIncomplete && poWf.loading && (
+          <p className="text-xs text-muted-foreground">Checking approval workflow…</p>
         )}
         <Button
           onClick={handleSave}

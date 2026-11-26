@@ -14,6 +14,8 @@ import { timeAgo, formatDateTime } from "@/lib/formatDate";
 import { extractPrNo, groupByDay, type AppNotification, type NotificationType } from "@/lib/notifications";
 import { requestPrTracking } from "@/lib/prTrackLink";
 import { useOpenScreen } from "@/hooks/useOpenScreen";
+import { usePushAlerts } from "@/hooks/usePushAlerts";
+import PushAlertsBanner from "@/components/PushAlertsBanner";
 import { useAppState } from "@/globalState/hooks/useAppState";
 import axios from "axios";
 import { toast } from "sonner";
@@ -241,6 +243,9 @@ const NotificationBell: React.FC = () => {
     }
   }, []);
 
+  // Browser alerts (shown even when the app is closed / logged out). Clicking one opens this drawer.
+  const push = usePushAlerts(() => handleOpenChange(true));
+
   // Seeing is viewing: whatever is unread while the drawer is open counts as viewed after a short
   // dwell — no click needed. They keep the "New" highlight until the drawer closes so the user can still
   // tell which ones just arrived. A failed save puts them back so the badge stays truthful.
@@ -438,6 +443,8 @@ const NotificationBell: React.FC = () => {
               )}
             </div>
           </SheetHeader>
+
+          <PushAlertsBanner status={push.status} onEnable={push.enable} onDisable={push.disable} onTest={push.sendTest} />
 
           <div className="grid grid-cols-3 gap-1.5 border-b bg-muted/30 px-4 py-2.5" role="tablist" aria-label="Filter notifications">
             {FILTERS.map((f) => (

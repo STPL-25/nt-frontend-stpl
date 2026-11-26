@@ -1,6 +1,4 @@
-import React from "react";
-import { Grid, List } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { LayoutGrid, List } from "lucide-react";
 
 type ViewModeType = "grid" | "list";
 
@@ -9,33 +7,24 @@ interface ViewModeProps {
   setViewMode: (mode: ViewModeType) => void;
 }
 
-const ViewMode: React.FC<ViewModeProps> = ({ viewMode, setViewMode }) => {
+function ViewMode({ viewMode, setViewMode }: ViewModeProps) {
   return (
-    <div className="flex items-center gap-1 bg-background/70 backdrop-blur-sm border border-border rounded-xl p-1 ml-1">
-      <Button
-        onClick={() => setViewMode("grid")}
-        // use an allowed variant instead of "primary"
-        variant={viewMode === "grid" ? "default" : "ghost"}
-        size="sm"
-        className={`p-2 h-auto rounded-lg transition-all ${
-          viewMode === "grid" ? "shadow-md" : "hover:bg-muted"
-        }`}
-      >
-        <Grid className="w-4 h-4" />
-      </Button>
-
-      <Button
-        onClick={() => setViewMode("list")}
-        variant={viewMode === "list" ? "default" : "ghost"}
-        size="sm"
-        className={`p-2 h-auto rounded-lg transition-all ${
-          viewMode === "list" ? "shadow-md" : "hover:bg-muted"
-        }`}
-      >
-        <List className="w-4 h-4" />
-      </Button>
+    <div role="group" aria-label="Master display" className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-border bg-muted/50 p-1">
+      {([{ mode: "grid", icon: LayoutGrid }, { mode: "list", icon: List }] as const).map(({ mode, icon: Icon }) => (
+        <button
+          key={mode}
+          type="button"
+          aria-label={`${mode === "grid" ? "Grid" : "List"} view`}
+          title={`${mode === "grid" ? "Grid" : "List"} view`}
+          aria-pressed={viewMode === mode}
+          onClick={() => setViewMode(mode)}
+          className={`flex size-9 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${viewMode === mode ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:bg-card/70 hover:text-foreground"}`}
+        >
+          <Icon aria-hidden="true" className="size-4" />
+        </button>
+      ))}
     </div>
   );
-};
+}
 
 export default ViewMode;

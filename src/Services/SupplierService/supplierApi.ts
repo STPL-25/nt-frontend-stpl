@@ -108,6 +108,8 @@ export interface SupplierRfqLatestResponse {
   remarks: string | null;
   freight_charges: number;
   freight_gst_pct: number;
+  /** PAY = freight is in the bill; TO_PAY = the receiver pays it (no freight amount / GST). */
+  freight_type?: 'PAY' | 'TO_PAY';
   other_charges: number;
   other_charges_gst_pct: number;
   items_total: number;
@@ -145,6 +147,7 @@ export interface SupplierRfqSubmission {
   change_note?: string;
   freight_charges: number;
   freight_gst_pct: number;
+  freight_type?: 'PAY' | 'TO_PAY';
   other_charges: number;
   other_charges_gst_pct: number;
   items: Array<{

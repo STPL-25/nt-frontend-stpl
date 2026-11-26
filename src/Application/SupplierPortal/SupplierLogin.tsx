@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import AuthLayout from '@/LayoutComponent/AuthLayout';
 import { CustomInputField } from '@/CustomComponent/InputComponents/CustomInputField';
 import { supplierAxios, supplierLogin, type SupplierProfile } from '@/Services/SupplierService';
+import { getErrorMessage } from '@/lib/errors';
 import { SUPPLIER_BRAND } from './supplierBrand';
 
 interface Props {
@@ -20,12 +21,23 @@ const SupplierLogin: React.FC<Props> = ({ onLoggedIn }) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await supplierAxios.post(supplierLogin, { supp_code: suppCode, password });
+      // A pasted code often carries a leading/trailing space; the password is sent exactly as typed.
+      const res = await supplierAxios.post(supplierLogin, { supp_code: suppCode.trim(), password });
       const { token, must_reset_password, supplier } = res.data?.data ?? {};
-      if (!token) throw new Error('Login failed');
+      if (!token) {
+        toast.error('Login failed: the server did not return a session. Please try again.');
+        return;
+      }
       onLoggedIn(token, supplier, Boolean(must_reset_password));
     } catch (err: any) {
-      toast.error(err?.response?.data?.error ?? 'Invalid supplier code or password');
+      // Say what really happened: the server's own message when it sent one ("Invalid supplier code or password.", a 500 notice),
+      // "cannot reach the server" when there was no response at all (network / CORS / gateway down), otherwise the HTTP status.
+      // Never show "Invalid supplier code or password" for a failure that is not a rejected login.
+      toast.error(
+        err?.response
+          ? getErrorMessage(err, 'Login failed. Please try again.')
+          : 'Cannot reach the server. Check your internet connection and try again.',
+      );
     } finally {
       setSubmitting(false);
     }

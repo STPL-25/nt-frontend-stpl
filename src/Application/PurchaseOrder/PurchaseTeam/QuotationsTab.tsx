@@ -17,7 +17,7 @@ import { useVendorFields, useQuotationItemFields } from '@/FieldDatas/PurchaseTe
 import type {
   PRRecord, Vendor, Quotation, POGroup, POConfirmItem, SupplierAdvance, SupplierAdvanceStage, RfqSupplierContact,
 } from './types';
-import { formatDate, formatINR, getPRDisplayNo, getQuotationTotal, describeCover } from './helpers';
+import { formatDate, formatINR, getPRDisplayNo, getQuotationTotal, describeCover, isFreightToPay, FREIGHT_TO_PAY_TEXT } from './helpers';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
@@ -278,6 +278,12 @@ const QuotationCard: React.FC<{
                 <div className="min-w-0">
                   <dt className="text-[10px] uppercase tracking-wide text-muted-foreground/70">Payment Terms</dt>
                   <dd className="text-xs font-medium text-foreground truncate">{q.payment_terms}</dd>
+                </div>
+              )}
+              {isFreightToPay(q.freight_type) && (
+                <div className="min-w-0">
+                  <dt className="text-[10px] uppercase tracking-wide text-muted-foreground/70">Freight</dt>
+                  <dd className="text-xs font-medium text-foreground truncate">{FREIGHT_TO_PAY_TEXT}</dd>
                 </div>
               )}
               {Number(q.freight_charges) > 0 && (

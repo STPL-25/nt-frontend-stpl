@@ -286,6 +286,7 @@ import { useMemo } from "react";
 import { useMasterOptions } from "../hooks/ReUsableHook/useMasterOptions";
 import { departmentsWithWorkflow, usePrWorkflowScopes } from "../hooks/ReUsableHook/usePrWorkflowScopes";
 import { FieldType } from "./fieldType/fieldType";
+import { searchProducts } from "@/utils/productSearch";
 import type { HierarchyResponse } from "@/globalState/features/hierarchyCompanyDetailsSlice";
 
 interface CascadeOption {
@@ -511,7 +512,9 @@ export const usePRItemDetailsFields = (params?: PRItemFieldsParams): FieldType[]
       ? params.allowedItemTypes
       : (["product"] as PRItemType[]);
 
-  const { options } = useMasterOptions(["ProductMaster", "UomMaster"]);
+  // Products are NOT loaded here: the Product dropdown asks the server for matches as the user types
+  // (remoteSearch), so the form no longer downloads every product on open.
+  const { options } = useMasterOptions(["UomMaster"]);
 
   const supportsProducts = allowedItemTypes.includes("product");
   const isProduct = supportsProducts;
@@ -546,7 +549,8 @@ export const usePRItemDetailsFields = (params?: PRItemFieldsParams): FieldType[]
         require: isProduct,
         view: false,
         type: "search-select",
-        options: options?.ProductMaster,
+        options: [],
+        remoteSearch: searchProducts,
         input: isProduct,
       },
       {

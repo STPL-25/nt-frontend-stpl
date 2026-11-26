@@ -4,6 +4,8 @@ import {
   buildWorkflowOptionParts,
   departmentsHeldBy,
   departmentsOfferedForWorkflow,
+  describeDepartmentClashes,
+  findClaimedDepartments,
   planTypeRowSync,
   workflowShortLabel,
   serializeStages,
@@ -293,5 +295,40 @@ describe("departmentsOfferedForWorkflow", () => {
 
   it("returns the options untouched when nothing is claimed", () => {
     expect(departmentsOfferedForWorkflow(options, new Map(), [])).toBe(options);
+  });
+});
+
+describe("findClaimedDepartments", () => {
+  const claimed = new Map([["2", "Vendor PR · TCS · TCS-Coimbatore"], ["9", "Vendor PR · HO"]]);
+
+  it("returns only the selected departments another workflow holds, each once, in the order given", () => {
+    expect(findClaimedDepartments(["9", 1, 2, "2"], claimed)).toEqual([
+      { dept: "9", workflow: "Vendor PR · HO" },
+      { dept: "2", workflow: "Vendor PR · TCS · TCS-Coimbatore" },
+    ]);
+  });
+
+  it("matches numeric ids against the string keys", () => {
+    expect(findClaimedDepartments([2], claimed)).toEqual([{ dept: "2", workflow: "Vendor PR · TCS · TCS-Coimbatore" }]);
+  });
+
+  it("finds nothing when nothing is claimed or nothing selected clashes", () => {
+    expect(findClaimedDepartments(["1", "3"], claimed)).toEqual([]);
+    expect(findClaimedDepartments(["2"], new Map())).toEqual([]);
+    expect(findClaimedDepartments([], claimed)).toEqual([]);
+  });
+});
+
+describe("describeDepartmentClashes", () => {
+  it("names the department and the workflow that holds it", () => {
+    const text = describeDepartmentClashes([{ name: "Canteen", workflow: "Vendor PR · TCS · TCS-Coimbatore" }]);
+    expect(text).toContain("Canteen (in Vendor PR · TCS · TCS-Coimbatore) is already in another workflow");
+  });
+
+  it("uses the plural for several and is empty for none", () => {
+    expect(
+      describeDepartmentClashes([{ name: "A", workflow: "W1" }, { name: "B", workflow: "W2" }])
+    ).toContain("A (in W1), B (in W2) are already");
+    expect(describeDepartmentClashes([])).toBe("");
   });
 });

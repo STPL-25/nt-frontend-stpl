@@ -10,7 +10,7 @@ import { purchaseTeamGetRfqResponses, purchaseTeamTakeRfqResponse } from '@/Serv
 import { getErrorMessage } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import type { Rfq, RfqSupplier, RfqResponseVersion, RfqLogEntry } from './types';
-import { describeCover, formatDate, formatINR } from './helpers';
+import { describeCover, formatDate, formatINR, isFreightToPay, FREIGHT_TO_PAY_TEXT } from './helpers';
 
 const unwrap = (res: any) => res?.data?.decrypted?.data ?? res?.data?.data;
 const fmtDateTime = (v?: string | null) => (v ? `${formatDate(v.slice(0, 10))}, ${v.slice(11, 16)}` : '—');
@@ -244,6 +244,9 @@ const RfqResponseDialog: React.FC<Props> = ({ open, onOpenChange, rfq, supplier,
 
                   <div className="ml-auto w-full max-w-xs space-y-1 text-sm">
                     <div className="flex justify-between text-muted-foreground"><span>Items total (incl. GST)</span><span className="tabular-nums">{formatINR(current.items_total)}</span></div>
+                    {isFreightToPay(current.freight_type) && (
+                      <div className="flex justify-between text-muted-foreground"><span>Freight</span><span>{FREIGHT_TO_PAY_TEXT}</span></div>
+                    )}
                     {Number(current.freight_charges) > 0 && (
                       <div className="flex justify-between text-muted-foreground">
                         <span>Freight{Number(current.freight_gst_pct) > 0 ? ` + ${current.freight_gst_pct}% GST` : ''}</span>

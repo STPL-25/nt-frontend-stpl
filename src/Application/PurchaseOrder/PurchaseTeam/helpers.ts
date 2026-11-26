@@ -131,22 +131,40 @@ export function getQuotationTotal(
   charges?: {
     freight_charges?: number | string | null; other_charges?: number | string | null;
     freight_gst_pct?: number | string | null; other_charges_gst_pct?: number | string | null;
+    freight_type?: string | null;
   },
 ): number {
   const itemsTotal = items.reduce((s, it) => s + (it.total_amount || it.qty * it.unit_price), 0);
   return itemsTotal + calcChargesTotal(charges).total;
 }
 
-/** Freight / other charges with GST on each (GST % defaults to 0 = not taxed) */
+// ── Freight: Pay / To Pay ────────────────────────────────────────────────────
+// PAY    = the supplier bills the freight (it is part of the bill: amount + GST % below).
+// TO_PAY = the receiver pays the transporter directly, so nothing is billed and no freight amount / GST is captured.
+export type FreightType = 'PAY' | 'TO_PAY';
+
+export const FREIGHT_TYPE_OPTIONS = [
+  { value: 'PAY', label: 'Pay — included in the bill' },
+  { value: 'TO_PAY', label: 'To Pay — paid by the receiver' },
+];
+
+export const isFreightToPay = (t?: string | null): boolean =>
+  String(t ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_') === 'TO_PAY';
+
+export const FREIGHT_TO_PAY_TEXT = 'To Pay (paid by the receiver)';
+
+/** Freight / other charges with GST on each (GST % defaults to 0 = not taxed). A "To Pay" freight is never billed. */
 export function calcChargesTotal(charges?: {
   freight_charges?: number | string | null; other_charges?: number | string | null;
   freight_gst_pct?: number | string | null; other_charges_gst_pct?: number | string | null;
+  freight_type?: string | null;
 }) {
-  const freight = Math.max(0, Number(charges?.freight_charges ?? 0) || 0);
+  const freightToPay = isFreightToPay(charges?.freight_type);
+  const freight = freightToPay ? 0 : Math.max(0, Number(charges?.freight_charges ?? 0) || 0);
   const other = Math.max(0, Number(charges?.other_charges ?? 0) || 0);
   const freightGst = freight * ((Number(charges?.freight_gst_pct ?? 0) || 0) / 100);
   const otherGst = other * ((Number(charges?.other_charges_gst_pct ?? 0) || 0) / 100);
-  return { freight, other, freightGst, otherGst, gst: freightGst + otherGst, total: freight + other + freightGst + otherGst };
+  return { freight, other, freightGst, otherGst, freightToPay, gst: freightGst + otherGst, total: freight + other + freightGst + otherGst };
 }
 
 /** Calculate quotation totals breakdown */

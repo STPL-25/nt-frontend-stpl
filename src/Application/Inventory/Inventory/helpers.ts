@@ -1,4 +1,4 @@
-import type { InventoryItem } from './types';
+import type { InventoryItem, InventoryGroup } from './types';
 
 export const formatINR = (amount: number): string =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount);
@@ -56,6 +56,89 @@ export const getStockStatus = (item: InventoryItem): { label: string; color: 'gr
   if (effectiveReorder > 0 && item.current_stock <= effectiveReorder) return { label: 'Reorder Needed', color: 'amber' };
   if (effectiveMax > 0 && item.current_stock >= effectiveMax) return { label: 'Overstocked', color: 'amber' };
   return { label: 'In Stock', color: 'green' };
+};
+
+const sumOf = (xs: (number | null | undefined)[]): number => xs.reduce<number>((a, b) => a + (Number(b) || 0), 0);
+
+const joinDistinct = (xs: (string | null | undefined)[]): string =>
+  [...new Set(xs.map(x => (x ?? '').trim()).filter(Boolean))].join(', ');
+
+const latest = (xs: (string | null | undefined)[]): string | undefined => {
+  const sorted = xs.filter(Boolean).sort() as string[];
+  return sorted[sorted.length - 1];
+};
+
+/** Stable key of a group — the product, or the lone line when it has no product link. */
+export const groupKey = (g: InventoryItem): string =>
+  g.prod_sno != null ? `p${g.prod_sno}` : `i${g.item_sno ?? g.item_code}`;
+
+/**
+ * Merges the inventory lines of ONE product into a single record with a single
+ * total. Inventory is bucketed per company/division/branch/department (item
+ * codes like AUTO-1-B1, AUTO-1-B13-D15), so a product received at several
+ * places has several lines; users want one row per product, with the buckets
+ * and receipt batches listed in the detail drawer instead.
+ *
+ * Totals (stock, value, own Min/Max/ROL) are summed. A Product Stock Level
+ * Master policy is per product, so each distinct master row is counted once —
+ * never once per line (three lines of Pressure Cooker all resolving the same
+ * 10 / 100 / 30 policy must not read as 30 / 300 / 90).
+ */
+export const buildInventoryGroup = (lines: InventoryItem[]): InventoryGroup => {
+  // A discontinued line drops out while the product still has live lines.
+  const live = lines.filter(l => l.status !== 'Discontinued');
+  const used = live.length > 0 ? live : lines;
+  const primary = [...used].sort((a, b) => b.current_stock - a.current_stock)[0];
+
+  const stock = sumOf(used.map(l => l.current_stock));
+  const value = sumOf(used.map(l => l.current_stock * l.cost_price));
+
+  const masters = new Map<string, InventoryItem>();
+  used.forEach(l => {
+    if (l.master_min_qty == null) return;
+    masters.set(`${l.master_sno ?? ''}|${l.master_min_qty}|${l.master_max_qty}|${l.master_reorder_level}`, l);
+  });
+  const hasMaster = masters.size > 0;
+  const m = [...masters.values()];
+
+  return {
+    ...primary,
+    // The product code (CG00001), not one bucket's AUTO-1-B1-D1. A product with
+    // no code set falls back to the base of the generated item code (AUTO-1).
+    item_code: primary.prod_code
+      ?? (used.length > 1 ? primary.item_code.match(/^AUTO-\d+/)?.[0] : undefined)
+      ?? primary.item_code,
+    current_stock: stock,
+    // Weighted average, so current_stock × cost_price is exactly the summed value.
+    cost_price: stock > 0 ? value / stock : primary.cost_price,
+    min_stock: sumOf(used.map(l => l.min_stock)),
+    max_stock: sumOf(used.map(l => l.max_stock)),
+    reorder_qty: sumOf(used.map(l => l.reorder_qty)),
+    master_min_qty: hasMaster ? sumOf(m.map(l => l.master_min_qty)) : null,
+    master_max_qty: hasMaster ? sumOf(m.map(l => l.master_max_qty)) : null,
+    master_reorder_level: hasMaster ? sumOf(m.map(l => l.master_reorder_level)) : null,
+    master_match: hasMaster ? (m.some(l => l.master_match === 'SCOPE') ? 'SCOPE' : 'PRODUCT') : null,
+    warehouse: joinDistinct(used.map(l => l.warehouse)),
+    location: joinDistinct(used.map(l => l.location)),
+    location_code: joinDistinct(used.map(l => l.location_code)),
+    location_name: joinDistinct(used.map(l => l.location_name)),
+    is_expiry_stock: used.some(l => l.is_expiry_stock),
+    last_received_date: latest(used.map(l => l.last_received_date)),
+    updated_at: latest(used.map(l => l.updated_at)),
+    status: live.length > 0 ? primary.status : 'Discontinued',
+    lines: used,
+  };
+};
+
+/** One record per product (lines with no product link stay as they are). */
+export const groupInventory = (lines: InventoryItem[]): InventoryGroup[] => {
+  const byKey = new Map<string, InventoryItem[]>();
+  lines.forEach(l => {
+    const k = groupKey(l);
+    const bucket = byKey.get(k);
+    if (bucket) bucket.push(l); else byKey.set(k, [l]);
+  });
+  return [...byKey.values()].map(buildInventoryGroup);
 };
 
 export const generateItemCode = (): string => {

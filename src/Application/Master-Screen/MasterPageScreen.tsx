@@ -1,16 +1,15 @@
 import React, { useState, useEffect, useMemo, lazy } from "react";
-import DynamicTable from "@/LayoutComponent/DynamicTable";
-import ViewMode from "@/CustomComponent/ViewModes/ViewMode";
-import CategoryCard from "@/CustomComponent/MasterComponents/CatagoryCard";
-import ItemGridCard from "@/CustomComponent/MasterComponents/ItemGridCard";
+import DynamicTable, { type MasterFormProps } from "@/LayoutComponent/DynamicTable";
+import CompanyMasterForm from "./CompanyMaster/CompanyMasterForm";
+import MasterCatalog from "@/CustomComponent/MasterComponents/MasterCatalog";
+import type { Category } from "@/CustomComponent/MasterComponents/CatagoryCard";
 import { useAppState } from "@/globalState/hooks/useAppState";
 import { useMasterDataFields } from "@/FieldDatas/useMasterDataFields";
 import useFetch from "@/hooks/useFetchHook";
 import { apiFetchCommonMaster } from "@/Services/Api";
 import { masterItems, type MasterItemType } from "@/FieldDatas/Data";
 import { socket, SOCKET_MASTER_UPDATED } from "@/Services/Socket";
-import { LoadingState, ErrorState, EmptyState } from "@/CustomComponent/PageComponents";
-import { Lock } from "lucide-react";
+import { LoadingState, ErrorState } from "@/CustomComponent/PageComponents";
 import { usePermissions, masterScreenComp } from "@/globalState/hooks/usePermissions";
 
 // Bespoke masters (Company/Division/Branch/Department picker, point-by-point
@@ -24,11 +23,11 @@ const BESPOKE_MASTER_COMPONENTS: Record<string, React.LazyExoticComponent<React.
   ProductStockLevelMaster,
 };
 
-interface Category {
-  id: string;
-  name: string;
-  count: number;
-}
+// Masters that keep the generic table (search, sort, paging, Excel import, delete) but need their own
+// Add / Edit form - the Company master checks GST / PAN with Cashfree and validates every field.
+const CUSTOM_MASTER_FORMS: Record<string, React.ComponentType<MasterFormProps>> = {
+  CompanyMaster: CompanyMasterForm,
+};
 
 const MasterScreen: React.FC = () => {
   const { selectedMaster, setCurrentScreen, setSelectedMaster } = useAppState() as any;
@@ -120,6 +119,7 @@ const MasterScreen: React.FC = () => {
         canCreate={canCreate(masterAccess)}
         canEdit={canEdit(masterAccess)}
         canDelete={canDelete(masterAccess)}
+        customForm={CUSTOM_MASTER_FORMS[selectedMaster]}
       />
     </div>
   );
@@ -183,7 +183,8 @@ const MasterItemsGrid: React.FC = () => {
   const filteredItems = useMemo(
     () =>
       visibleMasterItems.filter((item: MasterItemType) => {
-        const matchesSearch = item.name.toLowerCase().includes((searchTerm ?? "").toLowerCase());
+        const query = (searchTerm ?? "").trim().toLowerCase();
+        const matchesSearch = `${item.name} ${item.category}`.toLowerCase().includes(query);
         const matchesCategory = selectedCategory === "all" || item.category === selectedCategory;
         return matchesSearch && matchesCategory;
       }),
@@ -195,41 +196,6 @@ const MasterItemsGrid: React.FC = () => {
     setCurrentScreen("master");
   };
 
-  const MainGrid: React.FC = () => (
-    <div className="min-h-full bg-muted/20">
-      <div className="mx-auto px-2 py-3">
-        {visibleMasterItems.length === 0 && (
-          <EmptyState
-            icon={Lock}
-            message="No masters available"
-            description="You haven't been given access to any master. Ask an administrator to grant it on Role Permissions."
-            className="mb-8"
-          />
-        )}
-        <div className="mb-8">
-          <div className="flex flex-wrap gap-2">
-            {categories.map((category) => (
-              <CategoryCard
-                key={category.id}
-                category={category}
-                selectedCategory={selectedCategory}
-                setSelectedCategory={setSelectedCategory}
-              />
-            ))}
-            <ViewMode setViewMode={setViewMode} viewMode={viewMode} />
-          </div>
-        </div>
-        <ItemGridCard
-          viewMode={viewMode}
-          handleItemClick={handleItemClick}
-          filteredItems={filteredItems}
-        />
-      </div>
-    </div>
-  );
-
- 
-
   // Until the user's screens arrive "no access" can't be told from "not loaded yet".
   if (!permissionsLoaded) {
     return <LoadingState message="Loading masters..." fullPage />;
@@ -239,7 +205,19 @@ const MasterItemsGrid: React.FC = () => {
     return <MasterScreen />;
   }
 
-  return <MainGrid />;
+  return (
+    <MasterCatalog
+      categories={categories}
+      filteredItems={filteredItems}
+      searchTerm={searchTerm ?? ""}
+      setSearchTerm={setSearchTerm}
+      selectedCategory={selectedCategory}
+      setSelectedCategory={setSelectedCategory}
+      viewMode={viewMode}
+      setViewMode={setViewMode}
+      handleItemClick={handleItemClick}
+    />
+  );
 };
 
 export default MasterItemsGrid;

@@ -9,6 +9,7 @@ import { Plus, Trash2, Send, RefreshCw, Truck, Package, FileSpreadsheet, Upload 
 import { FormSection } from '@/CustomComponent/PageComponents';
 import { CustomInputField } from '@/CustomComponent/InputComponents/CustomInputField';
 import { useVendorDrivenPRHeaderFields, useVendorDrivenPRItemFields } from '@/FieldDatas/VendorDrivenPRData';
+import { fetchAllProductOptions, getKnownProduct } from '@/utils/productSearch';
 import { downloadExcelTemplate, parseExcelFile } from '@/utils/excelUtils';
 import axios from 'axios';
 import { createPrRecord } from '@/Services/Api';
@@ -117,7 +118,11 @@ const VendorDrivenPRForm: React.FC<Props> = ({ onSubmitted }) => {
     setCurrentItem((prev) => {
       const updated: any = { ...prev, [fieldName]: value };
       const field = itemFields.find((f) => f.field === fieldName);
-      if (field?.options && Array.isArray(field.options)) {
+      if (fieldName === 'prod_sno') {
+        // Products come from the server search, not a downloaded list: use the one the dropdown just returned.
+        const product = getKnownProduct(value);
+        if (product) updated.prod_name = product.label;
+      } else if (field?.options && Array.isArray(field.options)) {
         const opt = (field.options as any[]).find((o) => String(o.value) === String(value));
         if (opt) updated[resolveNameField(fieldName)] = opt.label;
       }
@@ -143,9 +148,9 @@ const VendorDrivenPRForm: React.FC<Props> = ({ onSubmitted }) => {
   };
 
   // ── Bulk item entry via Excel ─────────────────────────────────────────────
-  // itemFields already carries ProductMaster/UomMaster options (unlike the
-  // regular PR form, which has to fetch them separately) — search-select just
-  // maps straight onto excelUtils' generic dropdown-list field shape.
+  // itemFields carries the Unit options; the Product options are searched on the server as the user types, so
+  // they are NOT in itemFields — the template download and the import load the full product list on demand
+  // (withAllProducts) because both must map product names to ids across the whole catalogue.
   const excelItemFields = useMemo(
     () =>
       itemFields
@@ -160,9 +165,14 @@ const VendorDrivenPRForm: React.FC<Props> = ({ onSubmitted }) => {
     [itemFields]
   );
 
+  const withAllProducts = async () => {
+    const allProducts = await fetchAllProductOptions();
+    return excelItemFields.map((f) => (f.field === 'prod_sno' ? { ...f, options: allProducts } : f));
+  };
+
   const handleDownloadItemTemplate = async () => {
     try {
-      await downloadExcelTemplate(excelItemFields, 'Vendor_Driven_PR_Items');
+      await downloadExcelTemplate(await withAllProducts(), 'Vendor_Driven_PR_Items');
       toast.success('Item template downloaded — fill it and import back');
     } catch {
       toast.error('Failed to download template. Please try again.');
@@ -176,7 +186,8 @@ const VendorDrivenPRForm: React.FC<Props> = ({ onSubmitted }) => {
 
     setImportingItems(true);
     try {
-      const { rows, errors } = await parseExcelFile(file, excelItemFields);
+      const importFields = await withAllProducts();
+      const { rows, errors } = await parseExcelFile(file, importFields);
 
       if (errors.length > 0) errors.forEach((err) => toast.error(err));
 
@@ -187,7 +198,7 @@ const VendorDrivenPRForm: React.FC<Props> = ({ onSubmitted }) => {
 
       const newItems = rows.map((row) => {
         const resolvedNames: Record<string, any> = {};
-        excelItemFields.forEach((f) => {
+        importFields.forEach((f) => {
           if (f.options && f.options.length > 0 && row[f.field] !== undefined && row[f.field] !== '') {
             const match = f.options.find((o) => String(o.value) === String(row[f.field]));
             if (match) resolvedNames[resolveNameField(f.field)] = match.label;
@@ -398,6 +409,8 @@ const VendorDrivenPRForm: React.FC<Props> = ({ onSubmitted }) => {
                     require={field.require}
                     type={field.type}
                     options={field.options}
+                    remoteSearch={field.remoteSearch}
+                    selectedLabel={field.field === 'prod_sno' ? currentItem.prod_name : undefined}
                     value={currentItem[field.field as keyof VendorDrivenItem] ?? (field.defaultValue as any) ?? ''}
                     onChange={(value) => handleItemChange(field.field, value)}
                     placeholder={field.type === 'select' || field.type === 'search-select' ? `Select ${field.label.toLowerCase()}` : undefined}

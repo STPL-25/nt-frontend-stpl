@@ -133,6 +133,7 @@ export interface Quotation {
   other_charges?: number;
   freight_gst_pct?: number;
   other_charges_gst_pct?: number;
+  freight_type?: 'PAY' | 'TO_PAY';   // PAY = freight is in the bill; TO_PAY = the receiver pays it (no freight amount / GST)
   is_msme?: string | null;        // Y / N
   msme_type?: string | null;      // Micro / Small / Medium
   is_intrastate?: boolean | number | null;
@@ -146,6 +147,11 @@ export interface Quotation {
   /** Set when the supplier gave this quotation in the portal against an RFQ (the taken version). */
   rfq_sno?: number | null;
   rfq_response_sno?: number | null;
+  /** The org it was raised under (billing org) - its Purchase Order approval workflow was looked up for this. */
+  com_sno?: number | string;
+  div_sno?: number | string;
+  brn_sno?: number | string;
+  dept_sno?: number | string;
 }
 
 // ── Request For Quotation (RFQ) ──────────────────────────────────────────────
@@ -252,6 +258,7 @@ export interface RfqResponseVersion {
   change_note?: string | null;
   freight_charges: number;
   freight_gst_pct: number;
+  freight_type?: 'PAY' | 'TO_PAY';
   other_charges: number;
   other_charges_gst_pct: number;
   items_total: number;
@@ -345,6 +352,7 @@ export interface QuotationFormState {
   other_charges: number;
   freight_gst_pct: number;
   other_charges_gst_pct: number;
+  freight_type: 'PAY' | 'TO_PAY';
 }
 
 export interface POFormState {

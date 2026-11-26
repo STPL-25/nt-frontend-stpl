@@ -54,10 +54,17 @@ interface SupplierKYCEntryProps {
   gstDetailsUrl?: string;
   /** Public page renders its own hero, so the dashboard PageHeader is dropped. */
   hideHeader?: boolean;
+  /**
+   * The supplier onboarding link's token (backend sql/164). The public page sends it with the form; the server checks it, takes the
+   * companies from the LINK and spends it. Not sent at all on the staff screen.
+   */
+  onboardingToken?: string;
+  /** Called once the server has saved the KYC (the public page then shows its thank-you instead of an empty form). */
+  onSubmitted?: () => void;
 }
 
 export default function SupplierKYCEntry({
-  masterOptionsUrl, submitUrl = apiPostKycData, gstDetailsUrl = apiGetGSTNDetails, hideHeader = false,
+  masterOptionsUrl, submitUrl = apiPostKycData, gstDetailsUrl = apiGetGSTNDetails, hideHeader = false, onboardingToken, onSubmitted,
 }: SupplierKYCEntryProps = {}) {
   const addressFields  = useAddressFields();
   const documentFields = useDocumentFields();
@@ -509,6 +516,7 @@ export default function SupplierKYCEntry({
         pay_via_portal: payViaPortal,
         ...(payViaPortal ? portal : {}),
         ...basicInfoScalars,
+        ...(onboardingToken ? { onboarding_token: onboardingToken } : {}),
       }));
 
       // Append binary files separately (cannot be encrypted)
@@ -520,6 +528,7 @@ export default function SupplierKYCEntry({
       if (response) {
         toast.success("KYC submitted successfully! Our team will review and contact you.");
         handleReset();
+        onSubmitted?.();
       }
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, "An error occurred while submitting KYC"));

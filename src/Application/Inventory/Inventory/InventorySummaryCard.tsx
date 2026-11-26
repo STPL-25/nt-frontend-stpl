@@ -1,18 +1,26 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Package, TrendingDown, AlertTriangle, Boxes } from 'lucide-react';
 import type { InventoryItem } from './types';
-import { formatINR } from './helpers';
+import { formatINR, groupInventory, getEffectiveLevels } from './helpers';
 
 interface InventorySummaryCardProps {
   items: InventoryItem[];
 }
 
 const InventorySummaryCard: React.FC<InventorySummaryCardProps> = ({ items }) => {
-  const totalItems = items.length;
+  // Counted per PRODUCT (the table's rows), not per branch/department line, and
+  // against the same effective Min the Status badge uses — the Product Stock
+  // Level Master when one applies, else the items' own — so the cards and the
+  // table never disagree. A Min of 0 means "not configured", not "breached".
+  const products = useMemo(() => groupInventory(items), [items]);
+  const totalItems = products.length;
   const totalValue = items.reduce((s, i) => s + i.current_stock * i.cost_price, 0);
-  const outOfStock = items.filter(i => i.current_stock <= 0).length;
-  const lowStock = items.filter(i => i.current_stock > 0 && i.current_stock <= i.min_stock).length;
+  const outOfStock = products.filter(p => p.current_stock <= 0).length;
+  const lowStock = products.filter(p => {
+    const { min } = getEffectiveLevels(p);
+    return p.current_stock > 0 && min > 0 && p.current_stock <= min;
+  }).length;
 
   const stats = [
     {

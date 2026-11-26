@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -7,13 +7,15 @@ import { useAppState } from '@/globalState/hooks/useAppState';
 import { usePermissions } from '@/globalState/hooks/usePermissions';
 import { PageHeader } from '@/CustomComponent/PageComponents';
 
-import type { InventoryItem, StockMovement, InventoryFormState } from './Inventory/types';
+import type { InventoryItem, StockMovement, StockBatch, InventoryFormState } from './Inventory/types';
+import { buildInventoryGroup } from './Inventory/helpers';
 import {
   invSvcGetItems,
   invSvcCreateItem,
   invSvcUpdateItem,
   invSvcDeleteItem,
   invSvcGetMovements,
+  invSvcGetBatches,
   invSvcAdjustStock,
 } from '@/Services/GrnService/inventoryApi';
 import { socket, SOCKET_JOIN_INVENTORY, SOCKET_LEAVE_INVENTORY, SOCKET_INVENTORY_UPDATED } from '@/Services/Socket';
@@ -53,10 +55,21 @@ const InventoryPage: React.FC = () => {
 
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
+  // The list shows one row per PRODUCT; opening it selects every inventory line
+  // (branch / department bucket) of that product. The group itself is derived
+  // from `items` so live stock updates reach the open drawer.
+  const [selectedSnos, setSelectedSnos] = useState<number[] | null>(null);
+  const selectedGroup = useMemo(() => {
+    if (!selectedSnos) return null;
+    const lines = items.filter(i => i.item_sno != null && selectedSnos.includes(i.item_sno));
+    return lines.length > 0 ? buildInventoryGroup(lines) : null;
+  }, [items, selectedSnos]);
+  const selectedKey = selectedSnos?.join(',') ?? '';
 
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [loadingMovements, setLoadingMovements] = useState(false);
+  const [batches, setBatches] = useState<StockBatch[]>([]);
+  const [loadingBatches, setLoadingBatches] = useState(false);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
@@ -77,11 +90,15 @@ const InventoryPage: React.FC = () => {
     }
   }, []);
 
-  const fetchMovements = useCallback(async (item_sno: number) => {
+  // Movements and batches are per inventory line; a product row spans several
+  // lines, so fetch each and merge.
+  const fetchMovements = useCallback(async (snos: number[]) => {
     setLoadingMovements(true);
     try {
-      const res = await axios.get(invSvcGetMovements(item_sno));
-      setMovements(res.data?.data ?? []);
+      const all = await Promise.all(snos.map(sno => axios.get(invSvcGetMovements(sno))));
+      const merged: StockMovement[] = all.flatMap(r => r.data?.data ?? []);
+      merged.sort((a, b) => (b.movement_sno ?? 0) - (a.movement_sno ?? 0));
+      setMovements(merged);
     } catch (err: any) {
       toast.error(err?.response?.data?.error ?? 'Failed to load stock movements');
     } finally {
@@ -89,17 +106,36 @@ const InventoryPage: React.FC = () => {
     }
   }, []);
 
+  const fetchBatches = useCallback(async (snos: number[]) => {
+    setLoadingBatches(true);
+    try {
+      const all = await Promise.all(snos.map(sno => axios.get(invSvcGetBatches(sno))));
+      setBatches(all.flatMap(r => r.data?.data ?? []));
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error ?? 'Failed to load stock batches');
+    } finally {
+      setLoadingBatches(false);
+    }
+  }, []);
+
   useEffect(() => { fetchItems(); }, [fetchItems]);
 
   useEffect(() => {
-    if (selectedItem?.item_sno) fetchMovements(selectedItem.item_sno);
-    else setMovements([]);
-  }, [selectedItem?.item_sno, fetchMovements]);
+    if (selectedSnos && selectedSnos.length > 0) {
+      fetchMovements(selectedSnos);
+      fetchBatches(selectedSnos);
+    } else {
+      setMovements([]);
+      setBatches([]);
+    }
+    // selectedKey stands in for the selectedSnos array identity
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, fetchMovements, fetchBatches]);
 
   // ── Real-time: live stock updates (adjustments, GRN receipts, item CRUD) ─────
 
-  const selectedItemRef = useRef<InventoryItem | null>(null);
-  useEffect(() => { selectedItemRef.current = selectedItem; }, [selectedItem]);
+  const selectedSnosRef = useRef<number[] | null>(null);
+  useEffect(() => { selectedSnosRef.current = selectedSnos; }, [selectedSnos]);
 
   useEffect(() => {
     if (!socket) return;
@@ -150,14 +186,15 @@ const InventoryPage: React.FC = () => {
           return prev;
         });
 
-        if (selectedItemRef.current?.item_sno === movement.item_sno) {
+        if (selectedSnosRef.current?.includes(movement.item_sno)) {
           // The adjust handler may have already applied this movement from the
           // HTTP response — dedupe by movement_sno so it isn't listed twice.
           setMovements(prev =>
             movement.movement_sno != null && prev.some(m => m.movement_sno === movement.movement_sno)
               ? prev
               : [movement, ...prev]);
-          setSelectedItem(prev => prev ? { ...prev, current_stock: movement.balance_after, warehouse: movement.warehouse ?? prev.warehouse } : prev);
+          // A receipt or issue changes which batches hold stock — refresh them.
+          fetchBatches(selectedSnosRef.current);
         }
       }
     };
@@ -168,7 +205,7 @@ const InventoryPage: React.FC = () => {
       socket.off(SOCKET_INVENTORY_UPDATED, onInventoryUpdated);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetchItems]);
+  }, [fetchItems, fetchBatches]);
 
   // ── Handlers ─────────────────────────────────────────────────────────────────
 
@@ -222,7 +259,6 @@ const InventoryPage: React.FC = () => {
           updated_at: new Date().toISOString(),
         };
         setItems(prev => prev.map(i => i.item_sno === updated.item_sno ? updated : i));
-        setSelectedItem(prev => prev?.item_sno === updated.item_sno ? updated : prev);
         setDialogOpen(false);
         toast.success(`Item "${form.item_name}" updated successfully`);
       }
@@ -246,7 +282,6 @@ const InventoryPage: React.FC = () => {
       const movement: StockMovement | undefined = res.data?.data?.[0];
       if (movement?.balance_after != null) {
         setItems(prev => prev.map(i => i.item_sno === item.item_sno ? { ...i, current_stock: movement.balance_after } : i));
-        setSelectedItem(prev => prev && prev.item_sno === item.item_sno ? { ...prev, current_stock: movement.balance_after } : prev);
         setMovements(prev =>
           movement.movement_sno != null && prev.some(m => m.movement_sno === movement.movement_sno)
             ? prev
@@ -254,7 +289,7 @@ const InventoryPage: React.FC = () => {
       } else {
         // Response shape unknown — fall back to refetching.
         fetchItems();
-        fetchMovements(item.item_sno);
+        fetchMovements(selectedSnos ?? [item.item_sno]);
       }
       toast.success(`Stock ${delta > 0 ? 'received' : 'issued'}: ${Math.abs(delta)} ${item.uom}`);
     } catch (err: any) {
@@ -270,7 +305,7 @@ const InventoryPage: React.FC = () => {
     try {
       await axios.delete(invSvcDeleteItem(item.item_sno));
       setItems(prev => prev.filter(i => i.item_sno !== item.item_sno));
-      setSelectedItem(prev => prev?.item_sno === item.item_sno ? null : prev);
+      setSelectedSnos(prev => prev && prev.filter(s => s !== item.item_sno));
       toast.success(`Item "${item.item_name}" deleted`);
     } catch (err: any) {
       toast.error(err?.response?.data?.error ?? 'Failed to delete item');
@@ -286,7 +321,7 @@ const InventoryPage: React.FC = () => {
     const failed = deletable.length - okIds.size;
     if (okIds.size > 0) {
       setItems(prev => prev.filter(i => !okIds.has(i.item_sno)));
-      setSelectedItem(prev => prev && okIds.has(prev.item_sno) ? null : prev);
+      setSelectedSnos(prev => prev && prev.filter(s => !okIds.has(s)));
       toast.success(`${okIds.size} item(s) deleted`);
     }
     if (failed > 0) toast.error(`Failed to delete ${failed} item(s)`);
@@ -339,7 +374,7 @@ const InventoryPage: React.FC = () => {
         <InventoryTable
           items={items}
           loading={loadingItems}
-          onOpenItem={setSelectedItem}
+          onOpenItem={group => setSelectedSnos(group.lines.flatMap(l => (l.item_sno != null ? [l.item_sno] : [])))}
           canDelete={canDelete('InventoryPage')}
           onBulkDelete={handleBulkDelete}
           onExportSelected={rows => exportCsv(rows, 'inventory-selected.csv')}
@@ -347,10 +382,12 @@ const InventoryPage: React.FC = () => {
       </div>
 
       <InventoryDetailDrawer
-        item={selectedItem}
-        onClose={() => setSelectedItem(null)}
+        group={selectedGroup}
+        onClose={() => setSelectedSnos(null)}
         movements={movements}
         loadingMovements={loadingMovements}
+        batches={batches}
+        loadingBatches={loadingBatches}
         canAdjust={canEdit('InventoryPage')}
         adjusting={adjusting}
         onAdjust={handleAdjust}

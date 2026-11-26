@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useMasterOptions } from "../hooks/ReUsableHook/useMasterOptions";
 import { departmentsWithWorkflow, usePrWorkflowScopes } from "../hooks/ReUsableHook/usePrWorkflowScopes";
 import { FieldType } from "./fieldType/fieldType";
+import { searchProducts } from "@/utils/productSearch";
 
 interface CascadeOption {
   value: string | number;
@@ -122,11 +123,12 @@ export const useVendorDrivenPRHeaderFields = (
  * line needs no extra toggle — matches usp_InsertVendorDrivenPurchaseRequest's
  * own COALESCE(...,0) handling server-side. */
 export const useVendorDrivenPRItemFields = (): FieldType[] => {
-  const { options } = useMasterOptions(["ProductMaster", "UomMaster"]);
+  // Products are searched on the server as the user types (remoteSearch) — not downloaded up front.
+  const { options } = useMasterOptions(["UomMaster"]);
 
   return useMemo<FieldType[]>(
     () => [
-      { field: "prod_sno", label: "Product", require: true, view: false, type: "search-select", options: options?.ProductMaster, input: true },
+      { field: "prod_sno", label: "Product", require: true, view: false, type: "search-select", options: [], remoteSearch: searchProducts, input: true },
       { field: "prod_name", label: "Product", require: false, view: true, type: "text", input: false },
       { field: "qty", label: "Quantity", require: true, view: true, type: "number", input: true },
       { field: "unit_sno", label: "Unit", require: true, view: false, type: "search-select", options: options?.UomMaster, input: true },

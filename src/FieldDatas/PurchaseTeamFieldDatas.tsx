@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { FieldType } from './fieldType/fieldType';
 import { useMasterOptions } from '@/hooks/ReUsableHook/useMasterOptions';
+import { FREIGHT_TYPE_OPTIONS } from '@/Application/PurchaseOrder/PurchaseTeam/helpers';
 
 const ynOptions = [
   { value: 'Y', label: 'Y' },
@@ -53,6 +54,8 @@ export const useQuotationHeaderFields = (): FieldType[] => {
     { field: 'payment_terms',    label: 'Payment Terms',    type: 'select', require: false, input: true, view: true, options: paymentTermOptions },
     { field: 'delivery_days',    label: 'Delivery Days',    type: 'number', require: false, input: true, view: true, placeholder: 'e.g. 15' },
     { field: 'currency_code',    label: 'Currency',         type: 'text',   require: false, input: true, view: true  },
+    // Pay = freight is included in the bill; To Pay = the receiver pays it, so the two freight fields below are hidden.
+    { field: 'freight_type',     label: 'Freight',                 type: 'select', require: false, input: true, view: true, options: FREIGHT_TYPE_OPTIONS },
     { field: 'freight_charges',  label: 'Freight Charges (Extra)', type: 'number', require: false, input: true, view: true, placeholder: '0' },
     { field: 'freight_gst_pct',  label: 'Freight GST %',           type: 'number', require: false, input: true, view: true, placeholder: '0' },
     { field: 'other_charges',    label: 'Other Charges (Extra)',   type: 'number', require: false, input: true, view: true, placeholder: '0' },

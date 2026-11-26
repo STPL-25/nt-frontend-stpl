@@ -25,6 +25,11 @@ export interface FieldType {
   input?: boolean;
   placeholder?: string;
   options?: OptionType[] | any[];
+  /**
+   * search-select only: instead of a ready-made `options` list, ask the server for the options matching what
+   * the user types (see utils/productSearch.ts). Nothing is downloaded until the dropdown is opened/typed in.
+   */
+  remoteSearch?: (query: string, signal?: AbortSignal) => Promise<{ items: OptionType[]; total: number }>;
   defaultValue?: any;
   disabled?: boolean;
 }

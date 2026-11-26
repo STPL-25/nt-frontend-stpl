@@ -17,7 +17,7 @@ import { downloadQuotationItemsExcel, parseQuotationItemsExcel } from '@/utils/e
 import { CustomInputField } from '@/CustomComponent/InputComponents/CustomInputField';
 import { useQuotationHeaderFields, useQuotationItemFields } from '@/FieldDatas/PurchaseTeamFieldDatas';
 import type { QuotationItem, QuotationFormState, AdvancePaymentData, Vendor, Quotation } from './types';
-import { formatINR, calcQuotationTotals, calcChargesTotal, recalcItemTotal, calcAdvanceSplit, today } from './helpers';
+import { formatINR, calcQuotationTotals, calcChargesTotal, recalcItemTotal, calcAdvanceSplit, today, isFreightToPay, FREIGHT_TO_PAY_TEXT } from './helpers';
 import AdvancePaymentDialog from './AdvancePaymentDialog';
 import { AdditionalPanel } from './WarrantyAmcEditor';
 import { describeCover } from './helpers';
@@ -33,7 +33,8 @@ interface QuotationDialogProps {
   comSno?: number | string | null;
   /** When set the dialog edits this (still pending) quotation instead of creating a new one. */
   editing?: Quotation | null;
-  onSubmit: (form: QuotationFormState, items: QuotationItem[], file: File | null) => Promise<void>;
+  /** Resolve false when nothing was saved: the dialog then stays open (and keeps what was typed). */
+  onSubmit: (form: QuotationFormState, items: QuotationItem[], file: File | null) => Promise<boolean | void>;
 }
 
 const MAX_FILE_MB = 10;
@@ -57,7 +58,11 @@ const INITIAL_FORM: QuotationFormState = {
   other_charges: 0,
   freight_gst_pct: 0,
   other_charges_gst_pct: 0,
+  freight_type: 'PAY',
 };
+
+// Freight amount + its GST % only apply when the freight is billed (Pay); on "To Pay" the receiver pays the transporter.
+const FREIGHT_BILL_FIELDS = ['freight_charges', 'freight_gst_pct'];
 
 interface SupplyInfo {
   is_msme: string | null;
@@ -104,6 +109,7 @@ const formFromQuotation = (q: Quotation): QuotationFormState => {
     other_charges: Number(q.other_charges ?? 0),
     freight_gst_pct: Number(q.freight_gst_pct ?? 0),
     other_charges_gst_pct: Number(q.other_charges_gst_pct ?? 0),
+    freight_type: isFreightToPay(q.freight_type) ? 'TO_PAY' : 'PAY',
   };
 };
 
@@ -293,8 +299,8 @@ const QuotationDialog: React.FC<QuotationDialogProps> = ({
   const handleSubmit = async () => {
     setSubmitting(true);
     try {
-      await onSubmit(form, selectedItems, file);
-      onOpenChange(false);
+      const saved = await onSubmit(form, selectedItems, file);
+      if (saved !== false) onOpenChange(false);
     } finally {
       setSubmitting(false);
     }
@@ -312,7 +318,10 @@ const QuotationDialog: React.FC<QuotationDialogProps> = ({
 
         {/* ── Header fields ─────────────────────────────────────────────────── */}
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-          {gridHeaderFields.map(field => (
+          {gridHeaderFields
+            // To Pay: the receiver pays the freight, so the freight amount and its GST % are not asked for
+            .filter(field => !(isFreightToPay(form.freight_type) && FREIGHT_BILL_FIELDS.includes(field.field)))
+            .map(field => (
             <CustomInputField
               key={field.field}
               field={field.field}
@@ -322,7 +331,12 @@ const QuotationDialog: React.FC<QuotationDialogProps> = ({
               placeholder={field.placeholder}
               options={field.options || []}
               value={(form as any)[field.field] ?? ''}
-              onChange={(value) => setForm(f => ({ ...f, [field.field]: field.type === 'number' ? Number(value) : value }))}
+              onChange={(value) => setForm(f => ({
+                ...f,
+                [field.field]: field.type === 'number' ? Number(value) : value,
+                // switching to To Pay drops any freight already typed, so it can never be billed / saved
+                ...(field.field === 'freight_type' && isFreightToPay(String(value)) ? { freight_charges: 0, freight_gst_pct: 0 } : {}),
+              }))}
             />
           ))}
         </div>
@@ -795,6 +809,12 @@ const QuotationDialog: React.FC<QuotationDialogProps> = ({
               <div className="flex justify-between text-muted-foreground">
                 <span>Freight Charges</span>
                 <span className="font-medium">{formatINR(freight)}</span>
+              </div>
+            )}
+            {charges.freightToPay && (
+              <div className="flex justify-between text-muted-foreground">
+                <span>Freight</span>
+                <span className="font-medium">{FREIGHT_TO_PAY_TEXT}</span>
               </div>
             )}
             {charges.freightGst > 0 && (

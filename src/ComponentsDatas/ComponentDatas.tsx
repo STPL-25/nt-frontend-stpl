@@ -44,6 +44,7 @@ export const StoreInchargeApprovalPage = lazy(() => import("../Application/Store
  export const InvoiceAllocationPage = lazy(() => import("../Application/Invoice/InvoicePage"));
  export const PRTrackingPage = lazy(() => import("../Application/PRTracking/PRTrackingPage"));
  export const SupplierStatusPage = lazy(() => import("../Application/SupplierStatus/SupplierStatusPage"));
+ export const SupplierOnboardingLinkPage = lazy(() => import("../Application/SupplierOnboarding/SupplierOnboardingLinkPage"));
  export const DebitNoteForm = lazy(() => import("../Application/GRN/GRN/DebitNoteForm"));
  export const NonStaffUserManagement = lazy(() => import("../Application/NonStaffPortal/NonStaffUserManagement"));
  export const ServiceAgreementPage = lazy(() => import("../Application/ServiceAgreement/ServiceAgreementPage"));
@@ -57,6 +58,7 @@ export const StoreInchargeApprovalPage = lazy(() => import("../Application/Store
  export const UserHomeOrgPage = lazy(() => import("../Application/RoleApproval/UserHomeOrgPage"));
  export const ServiceVendorKycPage = lazy(() => import("../Application/ServiceVendorKyc/ServiceVendorKycPage"));
  export const ServiceVendorKycApprovalScreen = lazy(() => import("../Application/ServiceVendorKyc/ServiceVendorKycApprovalScreen"));
+ export const NotificationSchedulesPage = lazy(() => import("../Application/NotificationSchedules/NotificationSchedulesPage"));
 // Interface for the component map
 export interface SectionComponentsMap {
   [key: string]: LazyExoticComponent<ComponentType<any>>;
@@ -106,6 +108,7 @@ export const sectionComponents: SectionComponentsMap = {
   InvoiceAllocationPage,
   PRTrackingPage,
   SupplierStatusPage,
+  SupplierOnboardingLinkPage,
   NonStaffUserManagement,
   ServiceAgreementPage,
   ServiceAgreementApprovalScreen,
@@ -118,4 +121,5 @@ export const sectionComponents: SectionComponentsMap = {
   UserHomeOrgPage,
   ServiceVendorKycPage,
   ServiceVendorKycApprovalScreen,
+  NotificationSchedulesPage,
 };

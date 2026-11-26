@@ -19,7 +19,7 @@ import {
 } from '@/Services/SupplierService';
 import WarrantyAmcEditor from '@/Application/PurchaseOrder/PurchaseTeam/WarrantyAmcEditor';
 import type { AdditionalCover, QuotationItem } from '@/Application/PurchaseOrder/PurchaseTeam/types';
-import { describeCover, warrantyAmcIssue } from '@/Application/PurchaseOrder/PurchaseTeam/helpers';
+import { describeCover, warrantyAmcIssue, isFreightToPay, FREIGHT_TYPE_OPTIONS, FREIGHT_TO_PAY_TEXT } from '@/Application/PurchaseOrder/PurchaseTeam/helpers';
 import { formatDate, formatINR } from './helpers';
 import { rfqBadge } from './SupplierRfqList';
 
@@ -54,6 +54,7 @@ interface FormState {
   payment_terms: string;
   delivery_days: string;
   remarks: string;
+  freight_type: 'PAY' | 'TO_PAY';
   freight_charges: string;
   freight_gst_pct: string;
   other_charges: string;
@@ -106,6 +107,7 @@ function buildForm(detail: SupplierRfqDetail): FormState {
     payment_terms: r?.payment_terms ?? '',
     delivery_days: blankIfZero(r?.delivery_days),
     remarks: r?.remarks ?? '',
+    freight_type: isFreightToPay(r?.freight_type) ? 'TO_PAY' : 'PAY',
     freight_charges: blankIfZero(r?.freight_charges),
     freight_gst_pct: blankIfZero(r?.freight_gst_pct),
     other_charges: blankIfZero(r?.other_charges),
@@ -175,7 +177,8 @@ const SupplierRfqEntry: React.FC<Props> = ({ rfq_supplier_sno, onBack }) => {
 
   const totals = useMemo(() => {
     const items = lines.reduce((s, l) => s + lineTotal(l), 0);
-    const f = form ? Math.round(num(form.freight_charges) * (1 + num(form.freight_gst_pct) / 100) * 100) / 100 : 0;
+    // "To Pay" freight is paid by the receiver, so it is never part of the bill
+    const f = form && !isFreightToPay(form.freight_type) ? Math.round(num(form.freight_charges) * (1 + num(form.freight_gst_pct) / 100) * 100) / 100 : 0;
     const o = form ? Math.round(num(form.other_charges) * (1 + num(form.other_charges_gst_pct) / 100) * 100) / 100 : 0;
     return { items, freight: f, other: o, grand: items + f + o };
   }, [lines, form]);
@@ -195,8 +198,9 @@ const SupplierRfqEntry: React.FC<Props> = ({ rfq_supplier_sno, onBack }) => {
     if (badPct) return `Discount % and GST % must be between 0 and 100 ("${badPct.prod_name}").`;
     const cover = quoted.map((l) => warrantyAmcIssue({ prod_name: l.prod_name, additional: l.additional } as unknown as QuotationItem)).find(Boolean);
     if (cover) return cover;
-    if ([form.freight_charges, form.other_charges].some((v) => num(v) < 0)) return 'Freight / other charges cannot be negative.';
-    if ([form.freight_gst_pct, form.other_charges_gst_pct].some((v) => num(v) < 0 || num(v) > 100)) return 'GST % on charges must be between 0 and 100.';
+    const toPay = isFreightToPay(form.freight_type);
+    if ([toPay ? '' : form.freight_charges, form.other_charges].some((v) => num(v) < 0)) return 'Freight / other charges cannot be negative.';
+    if ([toPay ? '' : form.freight_gst_pct, form.other_charges_gst_pct].some((v) => num(v) < 0 || num(v) > 100)) return 'GST % on charges must be between 0 and 100.';
     if (resubmitting && !form.change_note.trim()) return 'Tell us what changed since your previous submission.';
     return '';
   };
@@ -215,8 +219,9 @@ const SupplierRfqEntry: React.FC<Props> = ({ rfq_supplier_sno, onBack }) => {
       delivery_days: form.delivery_days.trim() === '' ? null : num(form.delivery_days),
       remarks: form.remarks.trim() || undefined,
       change_note: form.change_note.trim() || undefined,
-      freight_charges: num(form.freight_charges),
-      freight_gst_pct: num(form.freight_gst_pct),
+      freight_type: form.freight_type,
+      freight_charges: isFreightToPay(form.freight_type) ? 0 : num(form.freight_charges),
+      freight_gst_pct: isFreightToPay(form.freight_type) ? 0 : num(form.freight_gst_pct),
       other_charges: num(form.other_charges),
       other_charges_gst_pct: num(form.other_charges_gst_pct),
       items: lines.map((l) => ({
@@ -427,14 +432,28 @@ const SupplierRfqEntry: React.FC<Props> = ({ rfq_supplier_sno, onBack }) => {
         {/* Charges, document, totals */}
         <Panel icon={Paperclip} title="Charges & document">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Field id="fr" label="Freight (₹)">
-              <Input id="fr" type="number" inputMode="decimal" min={0} step="0.01" value={form.freight_charges} disabled={readOnly}
-                onChange={(e) => setF({ freight_charges: e.target.value })} placeholder="0.00" className={cn('h-9 text-right', noSpin)} />
+            <Field id="frt" label="Freight" hint={isFreightToPay(form.freight_type) ? 'The receiver pays the transporter - not billed by you.' : 'Included in your bill.'}>
+              <select id="frt" className={selectCls} value={form.freight_type} disabled={readOnly}
+                onChange={(e) => {
+                  const t = e.target.value === 'TO_PAY' ? 'TO_PAY' : 'PAY';
+                  // To Pay: drop any freight already typed so it can never be billed
+                  setF(t === 'TO_PAY' ? { freight_type: t, freight_charges: '', freight_gst_pct: '' } : { freight_type: t });
+                }}>
+                {FREIGHT_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
             </Field>
-            <Field id="frg" label="GST on freight %">
-              <Input id="frg" type="number" inputMode="decimal" min={0} max={100} step="0.5" value={form.freight_gst_pct} disabled={readOnly}
-                onChange={(e) => setF({ freight_gst_pct: e.target.value })} placeholder="0" className={cn('h-9 text-right', noSpin)} />
-            </Field>
+            {!isFreightToPay(form.freight_type) && (
+              <>
+                <Field id="fr" label="Freight (₹)">
+                  <Input id="fr" type="number" inputMode="decimal" min={0} step="0.01" value={form.freight_charges} disabled={readOnly}
+                    onChange={(e) => setF({ freight_charges: e.target.value })} placeholder="0.00" className={cn('h-9 text-right', noSpin)} />
+                </Field>
+                <Field id="frg" label="GST on freight %">
+                  <Input id="frg" type="number" inputMode="decimal" min={0} max={100} step="0.5" value={form.freight_gst_pct} disabled={readOnly}
+                    onChange={(e) => setF({ freight_gst_pct: e.target.value })} placeholder="0" className={cn('h-9 text-right', noSpin)} />
+                </Field>
+              </>
+            )}
             <Field id="oc" label="Other charges (₹)">
               <Input id="oc" type="number" inputMode="decimal" min={0} step="0.01" value={form.other_charges} disabled={readOnly}
                 onChange={(e) => setF({ other_charges: e.target.value })} placeholder="0.00" className={cn('h-9 text-right', noSpin)} />
@@ -455,6 +474,7 @@ const SupplierRfqEntry: React.FC<Props> = ({ rfq_supplier_sno, onBack }) => {
           <div className="ml-auto mt-5 w-full max-w-sm space-y-1 text-sm">
             <div className="flex justify-between text-muted-foreground"><span>Items (incl. GST)</span><span className="tabular-nums">{formatINR(totals.items)}</span></div>
             {totals.freight > 0 && <div className="flex justify-between text-muted-foreground"><span>Freight (incl. GST)</span><span className="tabular-nums">{formatINR(totals.freight)}</span></div>}
+            {isFreightToPay(form.freight_type) && <div className="flex justify-between text-muted-foreground"><span>Freight</span><span>{FREIGHT_TO_PAY_TEXT}</span></div>}
             {totals.other > 0 && <div className="flex justify-between text-muted-foreground"><span>Other charges (incl. GST)</span><span className="tabular-nums">{formatINR(totals.other)}</span></div>}
             <div className="flex justify-between border-t pt-1.5 text-base font-bold"><span>Grand total</span><span className="tabular-nums text-primary">{formatINR(totals.grand)}</span></div>
           </div>

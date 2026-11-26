@@ -222,6 +222,39 @@ export const departmentsOfferedForWorkflow = <T extends { value: string | number
   });
 };
 
+/**
+ * Of the departments about to be saved, the ones another workflow of the same entity type already
+ * holds (`claimed` = department id -> that workflow's label), each once, in the order given.
+ * The picker already hides these; this is the check at Save time for a department that got selected
+ * before the other workflows finished loading, or that was claimed since. The database refuses the
+ * same thing (sql/162) — this just says so before anything is sent.
+ */
+export const findClaimedDepartments = (
+  selected: ReadonlyArray<string | number>,
+  claimed: ReadonlyMap<string, string>
+): { dept: string; workflow: string }[] => {
+  const seen = new Set<string>();
+  const out: { dept: string; workflow: string }[] = [];
+  for (const raw of selected) {
+    const dept = String(raw);
+    const workflow = claimed.get(dept);
+    if (workflow === undefined || seen.has(dept)) continue;
+    seen.add(dept);
+    out.push({ dept, workflow });
+  }
+  return out;
+};
+
+/** One sentence for the toast when a department is already in another workflow of this approval type. */
+export const describeDepartmentClashes = (clashes: ReadonlyArray<{ name: string; workflow: string }>): string => {
+  if (clashes.length === 0) return "";
+  const list = clashes.map((c) => `${c.name} (in ${c.workflow})`).join(", ");
+  return (
+    `${list} ${clashes.length === 1 ? "is" : "are"} already in another workflow of this approval type. ` +
+    "A department can only be in one workflow per approval type — leave it out here, or remove it from that workflow first."
+  );
+};
+
 // ─── Conditional routing & alternates on a stage (sql/99) ────────────────────
 
 // Whether a workflow type supports conditions/alternates is NOT a fixed list of entity types: it is

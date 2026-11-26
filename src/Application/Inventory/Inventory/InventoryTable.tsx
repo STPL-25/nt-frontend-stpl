@@ -12,8 +12,10 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
 import { StatusBadge } from '@/utils/statusUtils';
-import type { InventoryItem } from './types';
-import { formatINR, getStockStatus, getEffectiveLevels, getPackEquivalent, formatPackQty } from './helpers';
+import type { InventoryItem, InventoryGroup } from './types';
+import {
+  formatINR, getStockStatus, getEffectiveLevels, getPackEquivalent, formatPackQty, groupInventory, groupKey,
+} from './helpers';
 
 type SortKey = 'item_name' | 'com_name' | 'div_name' | 'brn_name' | 'current_stock' | 'reorder_qty' | 'value';
 type SortDir = 'asc' | 'desc';
@@ -36,10 +38,13 @@ const sortValue = (item: InventoryItem, key: SortKey): string | number => {
 };
 
 interface InventoryTableProps {
+  /** Every inventory line (one per product per branch/department bucket). */
   items: InventoryItem[];
   loading: boolean;
-  onOpenItem: (item: InventoryItem) => void;
+  /** A row is one PRODUCT — its lines are merged — so this receives the merged group. */
+  onOpenItem: (group: InventoryGroup) => void;
   canDelete: boolean;
+  /** Bulk actions work on the underlying lines of the selected products. */
   onBulkDelete: (items: InventoryItem[]) => void;
   onExportSelected: (items: InventoryItem[]) => void;
 }
@@ -54,7 +59,7 @@ const InventoryTable: React.FC<InventoryTableProps> = ({
   const [filterStatus, setFilterStatus] = useState('All');
   const [sortKey, setSortKey] = useState<SortKey>('item_name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [selected, setSelected] = useState<Record<number, boolean>>({});
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
 
   const uniq = (values: (string | undefined)[]) => [...new Set(values.filter(Boolean) as string[])].sort();
 
@@ -73,18 +78,26 @@ const InventoryTable: React.FC<InventoryTableProps> = ({
     [items, filterCompany, filterDivision],
   );
 
+  // Search + Company/Division/Branch narrow the inventory LINES first; what is
+  // left is then merged into one record per product, so the totals always
+  // describe exactly the slice the filters ask for (All Branches = every branch
+  // the user can see; one branch = that branch only). Status is a property of
+  // the merged record (total stock vs the product's levels), so it filters after.
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const dir = sortDir === 'asc' ? 1 : -1;
-    return items
-      .filter(it => {
-        const matchesQ = !q || it.item_name.toLowerCase().includes(q) || it.item_code.toLowerCase().includes(q);
-        const matchesCom = filterCompany === 'All' || it.com_name === filterCompany;
-        const matchesDiv = filterDivision === 'All' || it.div_name === filterDivision;
-        const matchesBrn = filterBranch === 'All' || it.brn_name === filterBranch;
-        const matchesStatus = filterStatus === 'All' || displayStatus(it) === filterStatus;
-        return matchesQ && matchesCom && matchesDiv && matchesBrn && matchesStatus;
-      })
+    const lines = items.filter(it => {
+      const matchesQ = !q
+        || it.item_name.toLowerCase().includes(q)
+        || it.item_code.toLowerCase().includes(q)
+        || (it.prod_code ?? '').toLowerCase().includes(q);
+      const matchesCom = filterCompany === 'All' || it.com_name === filterCompany;
+      const matchesDiv = filterDivision === 'All' || it.div_name === filterDivision;
+      const matchesBrn = filterBranch === 'All' || it.brn_name === filterBranch;
+      return matchesQ && matchesCom && matchesDiv && matchesBrn;
+    });
+    return groupInventory(lines)
+      .filter(g => filterStatus === 'All' || displayStatus(g) === filterStatus)
       .sort((a, b) => {
         const av = sortValue(a, sortKey);
         const bv = sortValue(b, sortKey);
@@ -93,13 +106,11 @@ const InventoryTable: React.FC<InventoryTableProps> = ({
       });
   }, [items, search, filterCompany, filterDivision, filterBranch, filterStatus, sortKey, sortDir]);
 
-  // Selection entries for items no longer in the list are simply ignored here,
-  // so bulk delete / refetch never leaves phantom selections behind.
-  const selectedItems = useMemo(
-    () => items.filter(i => i.item_sno != null && selected[i.item_sno]),
-    [items, selected],
-  );
-  const allSelected = rows.length > 0 && rows.every(r => r.item_sno != null && selected[r.item_sno]);
+  // Selection entries for products no longer in the list are simply ignored
+  // here, so bulk delete / refetch never leaves phantom selections behind.
+  const selectedRows = useMemo(() => rows.filter(r => selected[groupKey(r)]), [rows, selected]);
+  const selectedLines = useMemo(() => selectedRows.flatMap(r => r.lines), [selectedRows]);
+  const allSelected = rows.length > 0 && rows.every(r => selected[groupKey(r)]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'));
@@ -108,8 +119,8 @@ const InventoryTable: React.FC<InventoryTableProps> = ({
 
   const toggleSelectAll = () => {
     if (allSelected) { setSelected({}); return; }
-    const next: Record<number, boolean> = {};
-    rows.forEach(r => { if (r.item_sno != null) next[r.item_sno] = true; });
+    const next: Record<string, boolean> = {};
+    rows.forEach(r => { next[groupKey(r)] = true; });
     setSelected(next);
   };
 
@@ -174,17 +185,17 @@ const InventoryTable: React.FC<InventoryTableProps> = ({
 
         <div className="flex-1" />
 
-        {selectedItems.length > 0 && (
+        {selectedRows.length > 0 && (
           <div className="flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1.5">
-            <span className="text-xs font-semibold text-primary">{selectedItems.length} selected</span>
-            <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onExportSelected(selectedItems)}>
+            <span className="text-xs font-semibold text-primary">{selectedRows.length} selected</span>
+            <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onExportSelected(selectedLines)}>
               <FileDown size={13} className="mr-1" /> Export
             </Button>
             {canDelete && (
               <Button
                 variant="outline" size="sm"
                 className="h-7 px-2 text-xs text-red-600 border-red-200 hover:bg-red-50 dark:border-red-800 dark:hover:bg-red-950/20"
-                onClick={() => onBulkDelete(selectedItems)}
+                onClick={() => onBulkDelete(selectedLines)}
               >
                 <Trash2 size={13} className="mr-1" /> Delete
               </Button>
@@ -217,7 +228,8 @@ const InventoryTable: React.FC<InventoryTableProps> = ({
           </TableHeader>
           <TableBody>
             {rows.map(item => {
-              const isSelected = item.item_sno != null && !!selected[item.item_sno];
+              const key = groupKey(item);
+              const isSelected = !!selected[key];
               // Master policy overrides the item's own fields when configured
               // (same rule getStockStatus uses) — these are the numbers that
               // actually decided the Status badge, so show those, not the raw
@@ -227,17 +239,14 @@ const InventoryTable: React.FC<InventoryTableProps> = ({
               const pack = getPackEquivalent(item);
               return (
                 <TableRow
-                  key={item.item_sno ?? item.item_code}
+                  key={key}
                   onClick={() => onOpenItem(item)}
                   className={`cursor-pointer ${isSelected ? 'bg-primary/5 hover:bg-primary/10' : ''}`}
                 >
                   <TableCell onClick={e => e.stopPropagation()}>
                     <Checkbox
                       checked={isSelected}
-                      onCheckedChange={() => {
-                        if (item.item_sno == null) return;
-                        setSelected(prev => ({ ...prev, [item.item_sno!]: !prev[item.item_sno!] }));
-                      }}
+                      onCheckedChange={() => setSelected(prev => ({ ...prev, [key]: !prev[key] }))}
                       aria-label={`Select ${item.item_name}`}
                     />
                   </TableCell>
@@ -248,7 +257,10 @@ const InventoryTable: React.FC<InventoryTableProps> = ({
                       </div>
                       <div className="min-w-0">
                         <div className="font-medium truncate">{item.item_name}</div>
-                        <div className="text-xs text-muted-foreground">{item.item_code}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {item.item_code}
+                          {item.lines.length > 1 && <span> · {item.lines.length} stock locations</span>}
+                        </div>
                       </div>
                     </div>
                   </TableCell>

@@ -76,6 +76,8 @@ import {
   buildWorkflowOptionParts,
   departmentsHeldBy,
   departmentsOfferedForWorkflow,
+  describeDepartmentClashes,
+  findClaimedDepartments,
   planTypeRowSync,
   serializeStages,
   validateStageRouting,
@@ -1076,6 +1078,28 @@ export default function ApprovalFlowDynamic() {
       setCreateSaving(false);
       return;
     }
+
+    // A company/division/branch/department can be in only ONE workflow per approval type (the
+    // database refuses it too, sql/162). Say so before sending: a department ticked in two type
+    // cards of this new workflow, or one another workflow of this entity type already holds.
+    const deptLabel = (dept: string) =>
+      allDepartments.find((d) => String(d.value) === String(dept))?.label ?? `#${dept}`;
+    const seenDepts = new Set<string>();
+    for (const row of expandedTypes) {
+      const dept = String(row.dept_sno);
+      if (seenDepts.has(dept)) {
+        toast.error(`${deptLabel(dept)} is selected in more than one type — a department can only be in one type of a workflow`);
+        setCreateSaving(false);
+        return;
+      }
+      seenDepts.add(dept);
+    }
+    const clashes = findClaimedDepartments(expandedTypes.map((row) => row.dept_sno), claimedDepts);
+    if (clashes.length > 0) {
+      toast.error(describeDepartmentClashes(clashes.map((c) => ({ name: deptLabel(c.dept), workflow: c.workflow }))));
+      setCreateSaving(false);
+      return;
+    }
     try {
 
       const data = await postData(apiSaveFullWorkflow, {
@@ -1097,7 +1121,7 @@ export default function ApprovalFlowDynamic() {
       setCreateSaving(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [validateCreate, createWorkflow, createTypes, entityTypeCount, buildDeptParent, conditionFields]);
+  }, [validateCreate, createWorkflow, createTypes, entityTypeCount, buildDeptParent, conditionFields, allDepartments, claimedDepts]);
 
   // ── Edit submit ───────────────────────────────────────────────────────────
   const handleUpdateSubmit = useCallback(async () => {
@@ -1127,6 +1151,15 @@ export default function ApprovalFlowDynamic() {
         }
         claimedBy.set(dept, index);
       }
+    }
+
+    // ...and not one another workflow of this approval type already holds (the database refuses it
+    // too, sql/162). Only departments being ADDED are checked: a department this workflow already
+    // has stays editable even if an old duplicate exists, so the duplicate can be removed here.
+    const clashes = findClaimedDepartments(plans.flatMap(({ sync }) => sync.addDepts), claimedDepts);
+    if (clashes.length > 0) {
+      toast.error(describeDepartmentClashes(clashes.map((c) => ({ name: deptLabel(c.dept), workflow: c.workflow }))));
+      return;
     }
 
     for (const { type, index } of plans) {
@@ -1251,7 +1284,7 @@ export default function ApprovalFlowDynamic() {
       setEditSaving(false);
     }
   }, [
-    selectedRow, editWorkflow, editTypes, buildDeptParent, allDepartments, canRemove, conditionFields,
+    selectedRow, editWorkflow, editTypes, buildDeptParent, allDepartments, canRemove, conditionFields, claimedDepts,
     updateData, postData, deleteData, handleReset, handleSelectById,
   ]);
 

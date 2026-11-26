@@ -53,6 +53,16 @@ export interface InventoryItem {
   master_max_qty?: number | null;
   master_reorder_level?: number | null;
   master_scope_type?: 'ORG' | 'LOCATION' | null;
+  // Which master row decided the values above, and whether it matched this
+  // line's own scope ('SCOPE') or was applied on product code alone ('PRODUCT',
+  // grn-service/sql/98). master_sno lets the grouped view apply each policy once.
+  master_sno?: number | null;
+  master_match?: 'SCOPE' | 'PRODUCT' | null;
+  // Product identity — inventory is bucketed per branch/department, so one
+  // product has several lines (item_code AUTO-1-B1, AUTO-1-B13-D15 …). The list
+  // merges them by prod_sno into one record under the product code.
+  prod_sno?: number | null;
+  prod_code?: string | null;
   // Perishable/expiry signal (see grn-service/sql/30_perishable_expiry_stock.sql).
   // subcat_stock_type/perishable_days come from the product's subcategory;
   // last_received_date is an approximation — MAX(GRN received_date) across
@@ -70,6 +80,34 @@ export interface InventoryItem {
   // list show the same stock in both units — 115 Liter ≈ 7.67 Tin.
   pack_uom_name?: string | null;
   pack_factor?: number | null;
+}
+
+/**
+ * One list record per product: every inventory line of the same product
+ * (different branch / department / "batch" item code) merged into a single row
+ * with a single total. Structurally an InventoryItem — current_stock, levels,
+ * cost and status are already aggregated — so the existing status / levels /
+ * pack helpers work on it unchanged. `lines` are the underlying inventory
+ * lines; their item_snos are what the batch and movement lookups are made for.
+ */
+export interface InventoryGroup extends InventoryItem {
+  lines: InventoryItem[];
+}
+
+/** A receipt batch from nt_stock_batches (one per GRN line item), FIFO-ordered. */
+export interface StockBatch {
+  batch_sno: number;
+  batch_no: string;
+  item_sno: number;
+  grn_basic_sno?: number | null;
+  grn_item_sno?: number | null;
+  grn_no?: string | null;
+  received_qty: number;
+  remaining_qty: number;
+  unit_cost?: number | null;
+  received_date: string;   // the GRN's receipt date (YYYY-MM-DD)
+  uom?: string | null;
+  status: string;          // 'Active' | 'Exhausted'
 }
 
 export interface StockMovement {

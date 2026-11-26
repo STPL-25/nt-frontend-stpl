@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { ChevronDown, CheckCircle2, Eye, FileText, RefreshCw, Trash2 } from "lucide-react";
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command";
 import { Badge } from "@/components/ui/badge";
+import { SearchSelectList } from "./SearchSelectList";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 type Option = { label: string; value: string | number; /** shown below the label, e.g. "(TCS · Coimbatore)" */ sublabel?: string };
@@ -42,6 +43,14 @@ export interface CustomInputFieldProps {
   maxLength?: number;
   show?: boolean;
   showToggle?: boolean;
+  /**
+   * search-select only: fetch the options matching the typed keyword from the server instead of receiving the
+   * whole list in `options` (e.g. products — see utils/productSearch.ts). Nothing is requested until the
+   * dropdown is opened.
+   */
+  remoteSearch?: (query: string, signal?: AbortSignal) => Promise<{ items: Option[]; total: number }>;
+  /** search-select only: label to show for `value` when it is not in `options` (always the case with remoteSearch). */
+  selectedLabel?: string;
   [key: string]: any;
 }
 
@@ -63,6 +72,8 @@ export function CustomInputField({
   maxLength,
   show = true,
   showToggle = false,
+  remoteSearch,
+  selectedLabel: selectedLabelProp,
   ...props
 }: CustomInputFieldProps): JSX.Element | null {
   // hide S.No exactly like original
@@ -80,6 +91,9 @@ export function CustomInputField({
   const optionsArray = getOptionsArray();
 
   const [searchOpen, setSearchOpen] = useState(false);
+  // Remote search-select: the option the user last picked, so its label stays on the button even though
+  // `options` does not hold it.
+  const [pickedOption, setPickedOption] = useState<Option | null>(null);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 
   // eventOrValue can be a native event or a direct value (from Select / Switch / Checkbox)
@@ -245,9 +259,10 @@ export function CustomInputField({
         );
 
       case "search-select": {
-        const selectedLabel = optionsArray.find(
-          (opt) => String(opt.value) === String(value)
-        )?.label;
+        const selectedLabel =
+          optionsArray.find((opt) => String(opt.value) === String(value))?.label ??
+          (pickedOption && String(pickedOption.value) === String(value) ? pickedOption.label : undefined) ??
+          (value !== undefined && value !== null && value !== "" ? selectedLabelProp : undefined);
 
         return (
           <Popover open={searchOpen} onOpenChange={setSearchOpen}>
@@ -266,26 +281,16 @@ export function CustomInputField({
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
-              <Command>
-                <CommandInput placeholder={`Search ${label.toLowerCase()}...`} />
-                <CommandList>
-                  <CommandEmpty>No options found.</CommandEmpty>
-                  <CommandGroup>
-                    {optionsArray.map((option) => (
-                      <CommandItem
-                        key={option.value}
-                        value={String(option.label)}
-                        onSelect={() => {
-                          handleChange(String(option.value));
-                          setSearchOpen(false);
-                        }}
-                      >
-                        {option.label}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
+              <SearchSelectList
+                label={label}
+                options={optionsArray}
+                remoteSearch={remoteSearch}
+                onSelect={(v, option) => {
+                  setPickedOption(option);
+                  handleChange(v);
+                  setSearchOpen(false);
+                }}
+              />
             </PopoverContent>
           </Popover>
         );
