@@ -1,15 +1,15 @@
 import { useMemo } from 'react';
-import { CalendarClock, ChevronRight, ExternalLink, FileText, Landmark, Layers, ReceiptText, Repeat, StickyNote, Users, Wallet, Calculator } from 'lucide-react';
+import { CalendarClock, ChevronRight, ExternalLink, FileText, HandCoins, Layers, ReceiptText, Repeat, StickyNote, Users, Wallet, Calculator } from 'lucide-react';
 import { getAuthFileUrl } from '@/Services/authUrl';
 import { usePermissions } from '@/globalState/hooks/usePermissions';
 import { useAppState } from '@/imports';
 import SidebarDetailLayout from '@/LayoutComponent/SidebarDetailLayout';
 import {
-  AmountBreakdown, ApprovalActivity, ApprovalDecisionDialog, ApprovalStepper, Callout, DecisionButtons, DetailEmptyState,
+  AdvanceBadge, AmountBreakdown, ApprovalActivity, ApprovalDecisionDialog, ApprovalStepper, Callout, DecisionButtons, DetailEmptyState,
   DetailHero, Fact, FactGrid, Panel, SelectableCard, StatusPill, StickyActionBar, SupplierSplitTable, SupplierSummary, TypeBadge,
 } from '@/CustomComponent/ServiceComponents/ServiceParts';
 import {
-  CYCLE_STATUS, approvalRoutes, formatDate, formatINR, parseStages, statusMeta, type ApprovalAction,
+  CYCLE_STATUS, advanceTypeHint, advanceTypeLabel, approvalRoutes, formatDate, formatINR, hasAdvance, parseStages, previewAdvanceShares, statusMeta, type ApprovalAction,
 } from '@/CustomComponent/ServiceComponents/serviceUtils';
 
 // ─── SP response mapping (sp_nt_GetServicePoCyclesForApproval) ────────────
@@ -17,7 +17,7 @@ import {
 // service_type_code | service_type_name | vendor_name |
 // vendors (the cycle's per-supplier split, parsed by the API) |
 // billing_period_start | qty | rate_amount | discount_pct | gst_pct |
-// net_cost | ceiling_amount | status | current_approver_id | entered_by |
+// net_cost | ceiling_amount | advance_type | advance_amount (sql/177) | status | current_approver_id | entered_by |
 // entered_at | facility_type / rate_type / interest_rate_pct /
 // sanctioned_amount (Statutory only) | stage_order_json (JSON)
 //
@@ -79,6 +79,12 @@ function CycleListCard({ cycle, isSelected, onClick }: { cycle: any; isSelected:
               fallback={cycle.vendor_name}
               className="justify-end text-right font-medium"
             />
+          </span>
+        )}
+        {hasAdvance(cycle) && (
+          <span className="flex items-center justify-between gap-3">
+            <span className="text-muted-foreground">Advance</span>
+            <AdvanceBadge row={cycle} />
           </span>
         )}
         {cycle.billing_period_start && (
@@ -166,6 +172,32 @@ function CycleDetailPanel({ cycle, handleAction }: { cycle: any; handleAction: (
                     extra: `Rate ${formatINR(v.rate_amount)} × ${cycle.qty ?? 1}`,
                   }))}
                 />
+              </Panel>
+            )}
+
+            {hasAdvance(cycle) && (
+              <Panel
+                icon={HandCoins}
+                title="Advance"
+                description="From the approved agreement - the PO raised on approval shows it. It was sent to Payment Run when the agreement was approved"
+                action={<AdvanceBadge row={cycle} />}
+              >
+                <FactGrid>
+                  <Fact label="Type">{advanceTypeLabel(cycle)}</Fact>
+                  <Fact label="Amount">{formatINR(cycle.advance_amount)}</Fact>
+                </FactGrid>
+                <p className="mt-3 text-xs text-muted-foreground">{advanceTypeHint(cycle)}.</p>
+                {vendors.length > 1 && (
+                  <div className="mt-3 space-y-1 border-t pt-3 text-xs">
+                    <p className="font-medium text-muted-foreground">Each supplier&apos;s PO will show their share</p>
+                    {previewAdvanceShares(Number(cycle.advance_amount), vendors.map((v) => v.share_pct)).map((amt, i) => (
+                      <p key={i} className="flex justify-between gap-3">
+                        <span className="min-w-0 truncate">{vendors[i].vendor_name ?? `Supplier ${i + 1}`}</span>
+                        <span className="font-semibold tabular-nums">{formatINR(amt)}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
               </Panel>
             )}
 

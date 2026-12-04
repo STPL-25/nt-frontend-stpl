@@ -6,7 +6,7 @@ import usePost from '@/hooks/usePostHook';
 import { getPoRecords, poApproveAction, purchaseTeamSelectQuotation, purchaseTeamSendPOEmail } from '@/Services/Api';
 import { getErrorMessage } from '@/lib/errors';
 import { useAppState } from '@/imports';
-import { buildPOApprovalPdf } from '@/utils/generatePOApprovalPdf';
+import { buildPOApprovalPdf, poItemLineTotal } from '@/utils/generatePOApprovalPdf';
 import { usePoApprovalSideCardDatas } from '@/FieldDatas/PoApprovalData';
 import { socket, SOCKET_JOIN_PO_APPROVAL, SOCKET_LEAVE_PO_APPROVAL, SOCKET_PO_APPROVAL_UPDATED } from '@/Services/Socket';
 import { LoadingState } from '@/CustomComponent/PageComponents/LoadingState';
@@ -149,7 +149,8 @@ const POApprovalScreen: React.FC = () => {
         qty: item.qty,
         unit_name: item.uom_name,
         unit_price: item.agreed_unit_price,
-        total_amount: item.net_cost,
+        // Line total incl. GST — po_item_details.net_cost holds only the GST amount on a quotation-approved PO.
+        total_amount: poItemLineTotal(item),
       }));
 
       const fd = new FormData();

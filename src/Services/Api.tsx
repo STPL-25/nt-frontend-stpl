@@ -22,6 +22,8 @@ export const apiBusinessDashboard = baseUrl + "/api/org_dashboard/business";
 
 // Hierarchy
 export const apiGetHierarchyDetails = baseUrl + "/api/user_approval/get_hierachy_com_details";
+// Every department of every company, not narrowed to the caller's own access (Role Permissions screen only).
+export const apiGetAllDepartments = baseUrl + "/api/user_approval/get_all_departments";
 
 // User Approval
 export const apiGetScreensWithGroups  = baseUrl + "/api/user_approval/get_screens_with_groups";
@@ -84,6 +86,8 @@ export const apiFetchCommonMaster = baseUrl + "/api/common_master/";
 export const getAllRequiredMasterForOptions = baseUrl + "/api/common_master/getRequiredMasterForOptions";
 // Keyword search for product pickers: returns only the matching products (max 50) instead of the whole list.
 export const apiSearchProductOptions = baseUrl + "/api/common_master/searchProductOptions";
+// Keyword search for the Product form's HSN picker (HSN master, ~21.7 thousand codes): returns only the matching codes (max 50).
+export const apiSearchHsnOptions = baseUrl + "/api/common_master/searchHsnOptions";
 export const apiPostCommonMaster   = (master: string) => `${baseUrl}/api/common_master/${master}`;
 export const apiUpdateCommonMaster = (master: string, id: string | number) => `${baseUrl}/api/common_master/${master}/${id}`;
 export const apiDeleteCommonMaster = (master: string, id: string | number) => `${baseUrl}/api/common_master/${master}/${id}`;
@@ -335,6 +339,7 @@ export const approveServiceAgreement         = baseUrl + "/api/service_agreement
 export const getServiceAgreements            = baseUrl + "/api/service_agreement/getServiceAgreements";
 export const getServiceAgreementsForApproval = baseUrl + "/api/service_agreement/getServiceAgreementsForApproval";
 export const getServiceAgreementHistory      = baseUrl + "/api/service_agreement/getServiceAgreementHistory";
+export const getAmcWarrantyCovers            = baseUrl + "/api/service_agreement/getAmcWarrantyCovers";
 
 // Special Agreement (product-based Fixed / Unfixed rate agreements)
 export const createSpecialAgreement          = baseUrl + "/api/special_agreement/createSpecialAgreement";

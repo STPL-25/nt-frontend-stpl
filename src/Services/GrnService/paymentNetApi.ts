@@ -20,6 +20,35 @@ export const payNetPreview = `${base}/preview`;
 /** Saves the payment: it goes for approval (or is approved at once when the department has no Payment workflow). */
 export const payNetRelease = `${base}/release`;
 export const payNetTdsSections = `${base}/tds-sections`;
+/**
+ * Advances waiting to be paid (grn-service sql/104): a quotation / PO advance or a Service Agreement advance that has become due.
+ * They are listed on the Payment page, saved there (-> approval workflow -> Payment Run) - never posted straight to Payment Run.
+ * GET ?vendor_sno= (optional) -> AdvanceDue[]
+ */
+export const payNetAdvancesDue = `${base}/advances-due`;
+/**
+ * POST { advance_due_sno, amount?, lines?, remarks?, tds_section?, tds_rate?, preview? } - save the advance as a payment for approval
+ * (preview: only the figures, TDS worked out). tds_section '' / left out = no TDS; tds_rate left out = the section's own rate (grn-service sql/105).
+ */
+export const payNetAdvanceRelease = `${base}/advances-due/release`;
+/** POST { advance_due_sno, reason } - this advance is not needed (it leaves the list) */
+export const payNetAdvanceDismiss = `${base}/advances-due/dismiss`;
+
+/** An extra line on a payment (sql/104): ADD / CREDIT raise what is paid, LESS / DEBIT lower it. */
+export type PaymentLineKind = 'ADD' | 'LESS' | 'DEBIT' | 'CREDIT';
+export interface PaymentExtraLine { kind: PaymentLineKind; description: string; amount: number }
+/** One saved line, as the approval screen reads it (GET /entries/:id -> extraLines) */
+export interface PaymentExtraLineRow { line_no: number; line_kind: PaymentLineKind; description: string; amount: number }
+
+export interface AdvanceDue {
+  advance_due_sno: number; source_type: 'PO' | 'AGREEMENT';
+  po_basic_sno: number | null; po_no: string | null; adv_stage_no: number | null;
+  agreement_sno: number | null; agreement_no: string | null;
+  vendor_sno: number; vendor_name: string | null; supp_code?: string | null;
+  com_sno: number | null; div_sno: number | null; brn_sno: number | null; dept_sno: number | null; com_name: string | null;
+  amount: number; due_date: string | null; advance_type: string | null; description: string | null;
+  status: 'DUE' | 'IN_PAYMENT' | 'DISMISSED'; is_overdue?: boolean;
+}
 
 export interface PayableBillNet {
   bill_sno: number; invoice_sno: number; bill_no: string; supplier_invoice_no: string | null; po_no: string | null;
@@ -101,6 +130,8 @@ export interface PendingAdvance { payment_sno: number; payment_no: string; po_ba
 
 export interface NetSummary {
   gross_amount: number; tds_amount: number; advance_adjusted: number; debit_notes: number; credit_notes: number; net_paid: number;
+  /** (sql/104) the extra lines typed on the payment: added / taken off */
+  line_add?: number; line_less?: number;
 }
 export interface NetInvoiceLine {
   invoice_sno: number; invoice_no: string; gross: number; taxable_base: number; tds_section: string | null;
@@ -111,6 +142,12 @@ export interface NetInvoiceLine {
   payable_total?: number; paid_before?: number; balance_after?: number; is_part?: boolean; supplier_invoice_no?: string | null;
 }
 export interface NetPreview { summary: NetSummary | null; invoices: NetInvoiceLine[] }
+/** An advance's preview (sql/105): the figures plus the TDS worked out on the advance amount (section null = no TDS chosen). */
+export interface AdvanceTdsPreview extends NetSummary {
+  tds_section: string | null; tds_rate_pct: number | null; tds_section_rate_pct: number | null; tds_taxable: number | null;
+  /** true when the rate was typed rather than the section's own */
+  tds_rate_entered: boolean;
+}
 
 /** What POST /release returns (sql/65): the saved payment and where it went. */
 export interface SavedPayment {
@@ -180,6 +217,10 @@ export type MsmeClass = 'MICRO' | 'SMALL' | 'MEDIUM' | 'MSME';
 export interface PaymentEntry {
   /** ADVANCE = the quotation's advance, due once its PO is approved (sql/69); it has no invoices, and paying it creates a supplier advance */
   payment_type?: 'BILL' | 'ADVANCE'; po_basic_sno?: number | null; adv_stage_no?: number | null;
+  /** A Service Agreement advance (sql/179) has no PO yet: it says which agreement it is for instead. */
+  agreement_sno?: number | null; agreement_no?: string | null;
+  /** (sql/106) an ADVANCE: what the agreement / PO said was due, and why the amount saved on the Payment page differs (null = not changed, or changed before reasons were required) */
+  advance_agreed_amount?: number | null; advance_change_reason?: string | null;
   /** (sql/74) the payment group this payment was saved in with other suppliers' payments of the same company / division / branch */
   group_sno?: number | null; group_no?: string | null; group_size?: number | null;
   payment_sno: number; payment_no: string; vendor_sno: number; vendor_name: string | null; supp_code: string | null; vendor_email: string | null;
@@ -282,9 +323,45 @@ export interface PaymentInvoiceFigures {
   grn_label?: string | null; grn_invoice_no?: string | null; grn_invoice_date?: string | null; grn_invoice_amount?: number | null;
   grn_invoice_doc_url?: string | null; grn_taxable_value?: number | null;
 }
+/**
+ * (grn-service sql/107) One Service Agreement behind a payment, whole: what the approver needs to decide without opening another screen.
+ * An agreement advance names its agreement; a bill carries the agreements behind the POs of its invoices.
+ */
+export interface PaymentAgreement {
+  agreement_sno: number; agreement_no: string;
+  /** A approved · P pending · R rejected · X expired · D draft */
+  status: string; version_no: number; renewal_count: number;
+  com_sno: number | null; com_name: string | null; div_sno: number | null; div_name: string | null;
+  brn_sno: number | null; brn_name: string | null; dept_sno: number | null; dept_name: string | null;
+  service_name: string | null; service_type_code: string | null; service_type_name: string | null;
+  vendor_sno: number | null; vendor_name: string | null;
+  qty: number | null; rate_amount: number | null; rate_uom_name: string | null; cadence_name: string | null;
+  po_generation_day: number | null; notify_days_before: number | null; period_start_date: string | null; period_end_date: string | null;
+  ceiling_amount: number | null; advance_type: string | null; advance_amount: number | null;
+  remarks: string | null; terms_conditions: string | null; agreement_doc_url: string | null;
+  created_by: string | null; created_at: string | null; current_approver_id: string | null;
+  /** billing cycles in all, and the ones that have a PO (GENERATED) with what those POs add up to */
+  cycle_count: number; po_count: number; po_total: number;
+  suppliers: { vendor_sno: number | null; vendor_name: string | null; share_amount: number | null; share_pct: number | null }[];
+  signed_docs: { signed_doc_sno: number; version_no: number | null; doc_url: string; remarks: string | null; uploaded_by: string | null; uploaded_at: string | null }[];
+  /** the agreement's own approval trail, latest first */
+  history: { action_type: string; status_by: string | null; comment: string | null; created_at: string | null; version_no: number | null }[];
+  /** ADVANCE payments saved against it (any status) and advances still due (kind DUE) */
+  advances: {
+    kind: 'PAYMENT' | 'DUE'; payment_sno: number | null; payment_no: string | null; status: string; vendor_sno: number | null; vendor_name: string | null;
+    gross_amount: number | null; net_paid: number | null; advance_agreed_amount: number | null; advance_change_reason: string | null;
+    created_by: string | null; created_at: string | null;
+  }[];
+  /** the latest billing cycles with the PO numbers raised for them */
+  pos: { cycle_sno: number; billing_period_start: string | null; status: string; net_cost: number | null; po_nos: string | null }[];
+}
 export interface PaymentDetail {
   entry: PaymentEntry; lines: PaymentEntryLine[]; invoices?: PaymentInvoiceFigures[]; history: PaymentHistoryItem[]; adjustments: PaymentAdjustmentLine[]; stages: PaymentStage[];
   approval: PaymentApproval;
+  /** (sql/104) the extra lines typed on the Payment page (add / less / debit / credit) */
+  extraLines?: PaymentExtraLineRow[];
+  /** (sql/107) the Service Agreement(s) behind this payment - empty when it has none (or the database has no sql/107 yet) */
+  agreements?: PaymentAgreement[];
 }
 
 /** One bank account of a company in the Payment Bank master - what a run is paid from. Only the last 4 digits of the number come to the screen. */

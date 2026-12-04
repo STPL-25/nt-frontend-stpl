@@ -64,8 +64,15 @@ export function SearchSelectList({ label, options, remoteSearch, onSelect }: Sea
               key={option.value}
               value={String(option.value)}
               onSelect={() => onSelect(String(option.value), option)}
+              className="items-start"
             >
-              {option.label}
+              {/* wraps (and breaks a very long unbroken word) instead of widening the list */}
+              <span className="min-w-0 break-words">{option.label}</span>
+              {option.item_type === "service" && (
+                <span className="ml-auto shrink-0 rounded border border-violet-300 bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-300">
+                  Service
+                </span>
+              )}
             </CommandItem>
           ))}
         </CommandGroup>

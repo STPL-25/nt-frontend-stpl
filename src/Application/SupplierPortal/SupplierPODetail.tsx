@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { toast } from 'sonner';
-import { ArrowLeft, CheckCircle2, Download, Loader2, MapPin, Package, ScrollText, Truck, ListChecks } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Download, HandCoins, Loader2, MapPin, Package, ScrollText, Truck, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
-import { Callout, DetailHero, Fact, FactGrid, Panel, StatusPill } from '@/CustomComponent/ServiceComponents/ServiceParts';
+import { AdvanceBadge, Callout, DetailHero, Fact, FactGrid, Panel, StatusPill } from '@/CustomComponent/ServiceComponents/ServiceParts';
+import { advanceTypeHint, advanceTypeLabel, formatINR, hasAdvance } from '@/CustomComponent/ServiceComponents/serviceUtils';
 import {
   supplierAxios,
   supplierGetPODetail,
@@ -155,6 +156,23 @@ const SupplierPODetail: React.FC<Props> = ({ po_basic_sno, onBack, onDispatch, o
             <Fact label="Accepted on">{isAccepted ? formatDate(po.supplier_ack_date) : '—'}</Fact>
           </FactGrid>
         </Panel>
+
+        {hasAdvance(po) && (
+          <div data-testid="po-advance">
+            <Panel
+              icon={HandCoins}
+              title="Advance"
+              description="Agreed with this order"
+              action={<AdvanceBadge row={po} />}
+            >
+              <FactGrid>
+                <Fact label="Type">{advanceTypeLabel(po)}</Fact>
+                <Fact label="Amount">{formatINR(po.advance_amount)}</Fact>
+              </FactGrid>
+              <p className="mt-2 text-xs text-muted-foreground">{advanceTypeHint(po)}.</p>
+            </Panel>
+          </div>
+        )}
 
         <div className="grid gap-4 @3xl:grid-cols-2">
           <Panel icon={MapPin} title="Delivery address">

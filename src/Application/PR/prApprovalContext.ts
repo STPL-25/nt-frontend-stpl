@@ -141,6 +141,18 @@ export const STAGE_STATE_LABEL: Record<StageState, string> = {
 export const personLabel = (name?: string | null, ecno?: string | null): string =>
   name && ecno && name !== ecno ? `${name} (${ecno})` : name || ecno || "—";
 
+/**
+ * True when the stage this requisition waits at has "can forward" switched on, but the workflow has no later stage to
+ * forward to. The engine then hides the Forward button; this lets the screen say why instead of leaving the approver guessing.
+ */
+export function forwardHasNoTarget(context: Pick<ApprovalContext, "summary" | "stages"> | null | undefined): boolean {
+  const summary = context?.summary;
+  if (!summary?.has_instance || !summary.can_approve || summary.can_forward || summary.current_seq == null) return false;
+  const stages = context?.stages ?? [];
+  const current = stages.find((s) => s.seq === summary.current_seq);
+  return current?.can_forward === "Y" && !stages.some((s) => s.seq > summary.current_seq!);
+}
+
 // ── PR values that can be edited ────────────────────────────────────────────
 
 export interface EditItemDraft {

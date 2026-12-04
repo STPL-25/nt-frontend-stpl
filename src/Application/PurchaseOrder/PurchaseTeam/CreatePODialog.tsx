@@ -11,7 +11,8 @@ import usePost from '@/hooks/usePostHook';
 import useFetch from '@/hooks/useFetchHook';
 import { purchaseTeamSendPOEmail, apiGetTermsConditionsForScope } from '@/Services/Api';
 import type { PRRecord, Quotation, POFormState } from './types';
-import { formatINR, getQuotationTotal, getPRDisplayNo, today } from './helpers';
+import { formatINR, getQuotationPayable, getFreightKind, getPRDisplayNo, today } from './helpers';
+import { amountInWords } from '@/utils/amountInWords';
 import { buildPOPdfBlob } from './generatePOPdfBlob';
 
 /** createPOFromQuotation's response is either a single `{data:[row]}` payload
@@ -184,7 +185,10 @@ const CreatePODialog: React.FC<CreatePODialogProps> = ({
 
   if (!selectedPR || !selectedQuotation) return null;
 
-  const total = getQuotationTotal(selectedQuotation.items);
+  // Same figure the PO PDF prints as its Grand Total (items incl. GST + freight / other charges - buyback).
+  const total = getQuotationPayable(selectedQuotation);
+  const freightKind = getFreightKind(selectedQuotation);
+  const paymentTerms = (selectedQuotation.payment_terms ?? '').trim();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -247,6 +251,17 @@ const CreatePODialog: React.FC<CreatePODialogProps> = ({
               <p><span className="font-medium">Quotation:</span> {selectedQuotation.quotation_ref_no}</p>
               <p><span className="font-medium">Items:</span> {selectedQuotation.items.length}</p>
               <p><span className="font-medium">Total:</span> {formatINR(total)}</p>
+              <p><span className="font-medium">In words:</span> {amountInWords(total)}</p>
+              {paymentTerms && <p><span className="font-medium">Payment type:</span> {paymentTerms}</p>}
+              {freightKind && (
+                <p>
+                  <span className="font-medium">Freight:</span>{' '}
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${freightKind === 'TO_PAY' ? 'bg-amber-700' : 'bg-emerald-700'}`}>
+                    {freightKind === 'TO_PAY' ? 'TO PAY' : 'PAID'}
+                  </span>{' '}
+                  {freightKind === 'TO_PAY' ? 'paid by the receiver, not billed' : 'included in the bill'}
+                </p>
+              )}
             </div>
 
             {/* PO form fields */}

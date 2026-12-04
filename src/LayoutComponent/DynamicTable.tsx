@@ -40,6 +40,15 @@ type HeaderDef = {
   options?: Option[];
   // Greys the input out in the Add/Edit form (e.g. a built-in row's locked name).
   disabled?: boolean;
+  // type "search-select" only: look the options up on the server as the user types instead of holding a ready-made
+  // `options` list (e.g. the HSN code on the Product master - 21.7 thousand codes).
+  remoteSearch?: (query: string, signal?: AbortSignal) => Promise<{ items: Option[]; total: number }>;
+  // With remoteSearch: the row field holding the label of the saved value, shown in the Edit form until another is picked.
+  labelField?: string;
+  // List column only: keep a long text to one line of fixed width (full text on hover) so it cannot stretch the table.
+  truncate?: boolean;
+  // Add/Edit form only: the field spans both columns of the form (for a long text such as a description).
+  fullWidth?: boolean;
 };
 
 /**
@@ -615,11 +624,22 @@ const DynamicTable: React.FC<DynamicTableProps> = ({
                     <TableCell className="text-center text-xs text-muted-foreground font-mono">
                       {startIndex + idx + 1}
                     </TableCell>
-                    {viewHeaders.map((h) => (
-                      <TableCell key={h.field} className="text-sm text-foreground py-2.5 whitespace-nowrap">
-                        {getDisplayValue(row, h) ?? <span className="text-muted-foreground/50">—</span>}
-                      </TableCell>
-                    ))}
+                    {viewHeaders.map((h) => {
+                      const shown = getDisplayValue(row, h);
+                      return (
+                        <TableCell key={h.field} className="text-sm text-foreground py-2.5 whitespace-nowrap">
+                          {shown == null ? (
+                            <span className="text-muted-foreground/50">—</span>
+                          ) : h.truncate ? (
+                            // one line of fixed width: a long text no longer stretches the table and pushes Actions off the
+                            // screen; hover shows all of it (Edit shows it in full too)
+                            <span className="block max-w-[24rem] truncate" title={String(shown)}>{shown}</span>
+                          ) : (
+                            shown
+                          )}
+                        </TableCell>
+                      );
+                    })}
                     <TableCell className="text-right py-2.5">
                       <div className="flex justify-end gap-0.5">
                         {canEdit && (
@@ -737,19 +757,25 @@ const DynamicTable: React.FC<DynamicTableProps> = ({
           ) : (
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
-                {formHeaders.map((h) => (
-                  <CustomInputField
-                    key={h.field}
-                    field={h.field}
-                    label={h.label}
-                    type={h.type || "text"}
-                    require={h.require || false}
-                    options={h.options || []}
-                    disabled={h.disabled}
-                    value={formState[h.field] || ""}
-                    onChange={(value) => handleFieldChange(h.field, value)}
-                  />
-                ))}
+                {formHeaders.map((h) => {
+                  const input = (
+                    <CustomInputField
+                      key={h.fullWidth ? undefined : h.field}
+                      field={h.field}
+                      label={h.label}
+                      type={h.type || "text"}
+                      require={h.require || false}
+                      options={h.options || []}
+                      remoteSearch={h.remoteSearch}
+                      selectedLabel={h.labelField ? formState[h.labelField] : undefined}
+                      disabled={h.disabled}
+                      value={formState[h.field] || ""}
+                      onChange={(value) => handleFieldChange(h.field, value)}
+                    />
+                  );
+                  // a long text field spans both columns instead of sitting in one half with an empty half beside it
+                  return h.fullWidth ? <div key={h.field} className="md:col-span-2">{input}</div> : input;
+                })}
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setShowAddModal(false)}>
@@ -792,19 +818,25 @@ const DynamicTable: React.FC<DynamicTableProps> = ({
           ) : (
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
-                {formHeaders.map((h) => (
-                  <CustomInputField
-                    key={h.field}
-                    field={h.field}
-                    label={h.label}
-                    type={h.type || "text"}
-                    require={h.require || false}
-                    options={h.options || []}
-                    disabled={h.disabled}
-                    value={formState[h.field] || ""}
-                    onChange={(value) => handleFieldChange(h.field, value)}
-                  />
-                ))}
+                {formHeaders.map((h) => {
+                  const input = (
+                    <CustomInputField
+                      key={h.fullWidth ? undefined : h.field}
+                      field={h.field}
+                      label={h.label}
+                      type={h.type || "text"}
+                      require={h.require || false}
+                      options={h.options || []}
+                      remoteSearch={h.remoteSearch}
+                      selectedLabel={h.labelField ? formState[h.labelField] : undefined}
+                      disabled={h.disabled}
+                      value={formState[h.field] || ""}
+                      onChange={(value) => handleFieldChange(h.field, value)}
+                    />
+                  );
+                  // a long text field spans both columns instead of sitting in one half with an empty half beside it
+                  return h.fullWidth ? <div key={h.field} className="md:col-span-2">{input}</div> : input;
+                })}
               </div>
               <DialogFooter>
                 <Button

@@ -3,6 +3,7 @@ import { autoTable } from 'jspdf-autotable';
 import type { SupplierPODetail, SupplierPOItem } from '@/Services/SupplierService';
 import { formatDate } from './helpers';
 import { hasAnyDiscount, percentLabel, poTotals } from './supplierPOModel';
+import { advanceTypeLabel, hasAdvance } from '@/CustomComponent/ServiceComponents/serviceUtils';
 
 /** The saved address may be plain text or a JSON object from the address master (add_door_no, add_street, …). */
 export function addressToLines(raw: string | null | undefined): string[] {
@@ -68,6 +69,8 @@ export function buildSupplierPOPdf(po: SupplierPODetail, items: SupplierPOItem[]
   fact('Supplier', po.vendor_name ?? '-', 14, 42);
   fact('Required By', formatDate(po.required_date), 110, 42);
   fact('Purpose', po.purpose ?? '-', 14, 56);
+  // The advance agreed on the Service Agreement behind this PO (sql/177). The PDF font has no rupee glyph, so "Rs.".
+  if (hasAdvance(po)) fact('Advance', `${advanceTypeLabel(po)} - Rs. ${inr(po.advance_amount)}`, 110, 56);
 
   const showDiscount = hasAnyDiscount(items);
   const head = ['#', 'Item', 'Qty', 'Unit', 'Rate', ...(showDiscount ? ['Disc.'] : []), 'GST', 'Amount (incl. GST)'];

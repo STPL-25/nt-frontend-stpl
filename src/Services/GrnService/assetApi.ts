@@ -1,5 +1,5 @@
 /**
- * Asset Management — Non-Regular items issued to departments, with Return
+ * Asset Management — Asset items issued to departments, with Return
  * (Purchase flow → Return Order → Debit Note) and Service (Outpass / In-store)
  * requests (grn-service /api/asset_management).
  */

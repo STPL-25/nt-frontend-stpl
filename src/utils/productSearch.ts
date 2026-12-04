@@ -12,11 +12,15 @@ import { apiSearchProductOptions, getAllRequiredMasterForOptions } from '@/Servi
 
 export interface ProductOption {
   label: string;
+  /** A product's id, or 'S<service_sno>' for a service (only the PR page's search returns services). */
   value: string | number;
   prod_code?: string | null;
   uom_sno?: number | string | null;
   uom_name?: string | null;
   prod_uom_con_uom_sno?: number | string | null;
+  /** 'service' for a service option; absent for products. */
+  item_type?: 'service';
+  service_sno?: number | null;
 }
 
 export interface RemoteSearchResult {
@@ -40,10 +44,10 @@ const remember = (items: ProductOption[]) => {
 export const getKnownProduct = (id: unknown): ProductOption | undefined =>
   id === undefined || id === null || id === '' ? undefined : known.get(String(id));
 
-export const searchProducts: RemoteSearchFn = async (query, signal) => {
+const runSearch = async (query: string, signal: AbortSignal | undefined, includeServices: boolean): Promise<RemoteSearchResult> => {
   const res = await axios.post(
     apiSearchProductOptions,
-    { q: query.trim(), limit: PRODUCT_SEARCH_LIMIT },
+    { q: query.trim(), limit: PRODUCT_SEARCH_LIMIT, ...(includeServices ? { includeServices: true } : {}) },
     { withCredentials: true, signal },
   );
   const data = res?.data?.data;
@@ -52,11 +56,22 @@ export const searchProducts: RemoteSearchFn = async (query, signal) => {
   return { items, total: typeof data?.total === 'number' ? data.total : items.length };
 };
 
-/** Looks up specific products by id (e.g. to restore the unit order for an item being edited). */
-export async function fetchProductsByIds(ids: Array<string | number>): Promise<ProductOption[]> {
+export const searchProducts: RemoteSearchFn = (query, signal) => runSearch(query, signal, false);
+
+/** The PR page's Product field: products AND the active services (value 'S<service_sno>', item_type 'service'). */
+export const searchProductsAndServices: RemoteSearchFn = (query, signal) => runSearch(query, signal, true);
+
+/** True for a service option / value ('S12'); products have plain numeric ids. */
+export const isServiceOptionValue = (value: unknown): boolean => typeof value === 'string' && /^S[0-9]+$/.test(value);
+
+/**
+ * Looks up specific products by id (e.g. to restore the unit order for an item being edited).
+ * Pass includeServices for the PR page, whose ids may be services ('S12').
+ */
+export async function fetchProductsByIds(ids: Array<string | number>, includeServices = false): Promise<ProductOption[]> {
   const wanted = ids.filter((id) => id !== '' && id !== null && id !== undefined);
   if (wanted.length === 0) return [];
-  const res = await axios.post(apiSearchProductOptions, { ids: wanted }, { withCredentials: true });
+  const res = await axios.post(apiSearchProductOptions, { ids: wanted, ...(includeServices ? { includeServices: true } : {}) }, { withCredentials: true });
   const items: ProductOption[] = Array.isArray(res?.data?.data?.items) ? res.data.data.items : [];
   remember(items);
   return items;

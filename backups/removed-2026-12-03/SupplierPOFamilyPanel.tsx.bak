@@ -1,0 +1,149 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { GitBranch, Layers, Link2, Scissors, Undo2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Panel, StatusPill } from '@/CustomComponent/ServiceComponents/ServiceParts';
+import { getErrorMessage } from '@/lib/errors';
+import {
+  supplierAxios, supplierChildPORequests, supplierMergePOs, supplierPoFamily, supplierPoFamilyCandidates,
+  supplierRequestChildPO, supplierSplitPO, supplierUnmergePO,
+} from '@/Services/SupplierService';
+import { FamilyPanelBody, LinesDialog, MergeDialog } from '@/Application/POAmendment/POFamilyDialogs';
+import {
+  cannotMergeReason, cannotSplitReason, mergeCandidates, normalisePOs, normaliseRequests, unmergeable,
+  type ChildPORequest, type FamilyLogEntry, type FamilyMember, type FamilyPO,
+} from '@/Application/POAmendment/poFamilyModel';
+
+type Dialog = 'merge' | 'split' | 'child' | null;
+
+interface Props {
+  po_basic_sno: number;
+  /** Called after a change so the PO list / detail around this panel can refresh. */
+  onChanged?: () => void;
+  /** Open another PO of the family (the list's selection). */
+  onOpen?: (po_basic_sno: number) => void;
+}
+
+/**
+ * The supplier's side of merge / split / child PO. Everything is scoped to the logged-in supplier by the server. Merging and
+ * splitting take effect straight away (the total ordered does not change); a child PO - extra qty - is only a REQUEST that our
+ * approver decides, because the supplier cannot commit our spend.
+ */
+const SupplierPOFamilyPanel: React.FC<Props> = ({ po_basic_sno, onChanged, onOpen }) => {
+  const [all, setAll] = useState<FamilyPO[]>([]);
+  const [family, setFamily] = useState<{ members: FamilyMember[]; log: FamilyLogEntry[] }>({ members: [], log: [] });
+  const [requests, setRequests] = useState<ChildPORequest[]>([]);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [c, f, r] = await Promise.all([
+        supplierAxios.get(supplierPoFamilyCandidates),
+        supplierAxios.get(supplierPoFamily(po_basic_sno)),
+        supplierAxios.get(supplierChildPORequests),
+      ]);
+      setAll(normalisePOs(c.data?.data));
+      setFamily({ members: f.data?.data?.members ?? [], log: f.data?.data?.log ?? [] });
+      setRequests(normaliseRequests(r.data?.data).filter((x) => x.parent_po_sno === po_basic_sno));
+    } catch { /* the panel is an extra: the PO itself still shows */ }
+  }, [po_basic_sno]);
+  useEffect(() => { load(); }, [load]);
+
+  const po = useMemo(() => all.find((p) => p.po_basic_sno === po_basic_sno) ?? null, [all, po_basic_sno]);
+
+  const run = async (fn: () => Promise<{ data?: { message?: string } }>, fallback: string) => {
+    setBusy(true);
+    try {
+      const res = await fn();
+      toast.success(res.data?.message ?? 'Done');
+      setDialog(null);
+      await load();
+      onChanged?.();
+    } catch (err) {
+      toast.error(getErrorMessage(err, fallback));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // The panel only appears for POs this supplier may act on (approved, ordinary material POs - the server lists exactly those)
+  if (!po) return null;
+
+  const mergeReason = cannotMergeReason(po);
+  const splitReason = cannotSplitReason(po);
+  const candidates = mergeCandidates(po, all);
+  const pending = requests.filter((r) => r.status === 'Pending');
+
+  return (
+    <Panel icon={Link2} title="Merge, split or add a child PO" description="Change how this order is delivered. Our team is told about every change.">
+      <div className="space-y-4">
+        <div className="grid gap-3 @2xl:grid-cols-3">
+          <div className="space-y-1.5 rounded-lg border p-3">
+            <Button className="w-full" variant="outline" disabled={mergeReason != null} onClick={() => setDialog('merge')}>
+              <Layers className="mr-1.5 h-4 w-4" />Merge POs…
+            </Button>
+            <p className="text-xs text-muted-foreground">{mergeReason ?? `Ship ${candidates.length} other order${candidates.length === 1 ? '' : 's'} of ours together with this one on one invoice.`}</p>
+          </div>
+          <div className="space-y-1.5 rounded-lg border p-3">
+            <Button className="w-full" variant="outline" disabled={splitReason != null} onClick={() => setDialog('split')}>
+              <Scissors className="mr-1.5 h-4 w-4" />Split PO…
+            </Button>
+            <p className="text-xs text-muted-foreground">{splitReason ?? 'Deliver in parts: move part of what you have not shipped into a new PO.'}</p>
+          </div>
+          <div className="space-y-1.5 rounded-lg border p-3">
+            <Button className="w-full" variant="outline" onClick={() => setDialog('child')}>
+              <GitBranch className="mr-1.5 h-4 w-4" />Request child PO…
+            </Button>
+            <p className="text-xs text-muted-foreground">Ask for extra qty of these items as a new PO. We approve it first.</p>
+          </div>
+        </div>
+
+        {unmergeable(po, all) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2.5">
+            <p className="text-sm text-muted-foreground">Merged under {po.merged_into_po_no}. You can take it out again until the goods are received.</p>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => supplierAxios.post(supplierUnmergePO(po.po_basic_sno), {}), 'Could not take the PO out of the merge')}>
+              <Undo2 className="mr-1.5 h-4 w-4" />Take out of the merge
+            </Button>
+          </div>
+        )}
+
+        {requests.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Your child PO requests</p>
+            {requests.map((r) => (
+              <div key={r.request_sno} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border px-3 py-2.5 text-sm">
+                <span className="min-w-0">
+                  {r.lines.map((l) => <span key={l.po_item_sno} className="block">{l.prod_name} · +{l.extra_qty} {l.unit_name}</span>)}
+                  {r.status === 'Approved' && r.child_po_no && <span className="block text-xs text-muted-foreground">Created as PO {r.child_po_no}</span>}
+                  {r.status === 'Rejected' && r.decision_remarks && <span className="block text-xs text-muted-foreground">Declined: {r.decision_remarks}</span>}
+                </span>
+                <StatusPill tone={r.status === 'Approved' ? 'success' : r.status === 'Rejected' ? 'danger' : 'warning'}>
+                  {r.status === 'Pending' ? 'Waiting for approval' : r.status === 'Approved' ? 'Approved' : 'Declined'}
+                </StatusPill>
+              </div>
+            ))}
+            {pending.length > 0 && <p className="text-xs text-muted-foreground">You will get a notification when it is decided.</p>}
+          </div>
+        )}
+
+        <FamilyPanelBody members={family.members} log={family.log} onOpen={onOpen} />
+      </div>
+
+      <MergeDialog
+        open={dialog === 'merge'} onOpenChange={(o) => !o && setDialog(null)} po={po} candidates={candidates} busy={busy} who="supplier"
+        onSubmit={(childSnos, remarks) => run(() => supplierAxios.post(supplierMergePOs(po.po_basic_sno), { child_po_snos: childSnos, remarks }), 'Could not merge the POs')}
+      />
+      <LinesDialog
+        mode="split" open={dialog === 'split'} onOpenChange={(o) => !o && setDialog(null)} po={po} busy={busy} who="supplier"
+        onSubmit={(lines, remarks) => run(() => supplierAxios.post(supplierSplitPO(po.po_basic_sno), { lines, remarks }), 'Could not split the PO')}
+      />
+      <LinesDialog
+        mode="child" open={dialog === 'child'} onOpenChange={(o) => !o && setDialog(null)} po={po} busy={busy} who="supplier"
+        onSubmit={(lines, remarks) => run(() => supplierAxios.post(supplierRequestChildPO(po.po_basic_sno), { lines, remarks }), 'Could not send the request')}
+      />
+    </Panel>
+  );
+};
+
+export default SupplierPOFamilyPanel;

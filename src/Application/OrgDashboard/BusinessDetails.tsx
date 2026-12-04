@@ -217,7 +217,7 @@ export function AgreementsTable({ rows }: { rows: BizAgreement[] }) {
 }
 
 // ── stock ──────────────────────────────────────────────────────────────────────────────────────
-const STOCK_TONE: Record<string, BizTone> = { Regular: "sky", Perishable: "green", "Non-Regular": "violet" };
+const STOCK_TONE: Record<string, BizTone> = { Regular: "sky", Perishable: "green", Asset: "violet" };
 
 export function StockTable({ data }: { data: BusinessOverview }) {
   const lines: BizStockLine[] = data.top_items;

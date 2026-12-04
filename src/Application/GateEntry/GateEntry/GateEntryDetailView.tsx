@@ -41,6 +41,7 @@ const GateEntryDetailView: React.FC<GateEntryDetailViewProps> = ({ entry, canEdi
       <Panel icon={FileText} title="Document details">
         <FactGrid>
           <Fact label="PO number">{entry.po_no ?? '—'}</Fact>
+          {entry.merged_po_nos && <Fact label="Merged POs (same invoice)">{entry.merged_po_nos}</Fact>}
           <Fact label="Vendor">{entry.vendor_name ?? '—'}</Fact>
           <Fact label="Invoice no.">{entry.invoice_no ?? '—'}</Fact>
           <Fact label="Invoice date">{formatDate(entry.invoice_date)}</Fact>

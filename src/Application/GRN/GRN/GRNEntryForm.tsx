@@ -13,7 +13,7 @@ import {
 import { toast } from 'sonner';
 import { PackageCheck, Send, RotateCcw, Info, Save, MapPin, AlertTriangle } from 'lucide-react';
 import type { PORecord, GRNFormState, GRNItemEntry, WarehouseLocationOption } from './types';
-import { today, formatINR, getPODisplayNo, buildGRNItems, lineVariance } from './helpers';
+import { today, formatINR, getPODisplayNo, buildGRNItems, lineVariance, getMergedPOs } from './helpers';
 import { grnSvcGetWarehouseLocations, grnSvcGetUoms } from '@/Services/GrnService/grnApi';
 
 interface GRNEntryFormProps {
@@ -107,6 +107,11 @@ const GRNEntryForm: React.FC<GRNEntryFormProps> = ({
         <CardTitle className="text-sm font-semibold flex items-center gap-2">
           <PackageCheck size={16} className="text-green-600" />
           New GRN — {getPODisplayNo(po)}
+          {getMergedPOs(po).length > 0 && (
+            <Badge variant="outline" className="text-xs ml-1" title={getMergedPOs(po).map(m => m.po_no).join(', ')}>
+              + {getMergedPOs(po).length} merged PO{getMergedPOs(po).length > 1 ? 's' : ''}
+            </Badge>
+          )}
           {allReceived && (
             <Badge className="text-xs bg-green-100 text-green-700 border-green-200 ml-1">
               Fully Received
@@ -300,6 +305,9 @@ const GRNEntryForm: React.FC<GRNEntryFormProps> = ({
                       <TableCell>
                         <div>
                           <p className="text-sm font-medium text-foreground">{item.prod_name || '—'}</p>
+                          {item.source_po_no && item.source_po_no !== getPODisplayNo(po) && (
+                            <p className="text-[10px] font-medium text-primary/80">from PO {item.source_po_no}</p>
+                          )}
                           {item.specification && (
                             <p className="text-xs text-muted-foreground/70 truncate max-w-[160px]">{item.specification}</p>
                           )}

@@ -12,6 +12,8 @@ export interface SearchOption {
   label: string;
   value: string | number;
   sublabel?: string;
+  /** 'service' shows a small "Service" tag next to the label (the PR page's Product field lists services too). */
+  item_type?: string;
 }
 
 /** How many options are rendered at once. The rest are reached by typing. */

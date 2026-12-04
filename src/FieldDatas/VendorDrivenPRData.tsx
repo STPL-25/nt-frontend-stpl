@@ -79,7 +79,7 @@ export const useVendorDrivenPRHeaderFields = (
 ): FieldType[] => {
   const { options } = useMasterOptions([
     "CompanyMaster", "DivisionMaster", "BranchMaster", "DeptMaster",
-    "PriorityMaster", "VendorMaster",
+    "PriorityMaster", "ProductVendorMaster",
   ]);
   const { CompanyMaster, divisionOptions, branchOptions, deptOptions: cascadeDeptOptions } = useOrgCascadeOptions(params, options);
 
@@ -100,7 +100,7 @@ export const useVendorDrivenPRHeaderFields = (
   return useMemo<FieldType[]>(
     () => [
       ...orgCascadeFields(CompanyMaster, divisionOptions, branchOptions, deptOptions),
-      { field: "vendor_sno", label: "Supplier", require: true, view: false, type: "search-select", options: options?.VendorMaster, input: true },
+      { field: "vendor_sno", label: "Supplier", require: true, view: false, type: "search-select", options: options?.ProductVendorMaster, input: true },
       { field: "vendor_name", label: "Supplier", require: false, view: true, type: "text", input: false },
       { field: "req_date", label: "Request Date", require: true, view: true, type: "date", input: true },
       { field: "required_date", label: "Required Date", require: true, view: true, type: "date", input: true },

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { toast } from 'sonner';
-import { ArrowRightCircle, Check, ChevronRight, ClipboardCheck, FileText, Hourglass, Info, Landmark, Loader2, Percent, RefreshCw, Undo2, X, XCircle } from 'lucide-react';
+import { ArrowRightCircle, Check, ChevronRight, ClipboardCheck, FileText, Hourglass, Info, Landmark, Loader2, Percent, RefreshCw, Undo2, Wallet, X, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
@@ -30,6 +30,8 @@ import {
 import { msmeNote, rupees } from './paymentRunModel';
 import { leftLine, parseAmount, reduceProblem } from './partPaymentModel';
 import { enteredLine } from './tdsRateModel';
+import { kindLabel, lineEffect, lineSign } from './paymentLinesModel';
+import PaymentAgreementDetails from './PaymentAgreementDetails';
 import { SpaceLogoLoader } from '@/CustomComponent/LoadingComponents/Loading';
 
 const SCREEN = 'PaymentApprovalScreen';
@@ -250,7 +252,12 @@ const PaymentApprovalPage: React.FC = () => {
   const detailContent = detail ? (() => {
     const e = detail.entry;
     const meta = STATUS_META[e.status];
+    // note_adjusted also carries the extra lines typed on the Payment page (less lines count in, added lines count out) - sql/104, so this can come out negative
     const deductions = Number(e.tds_amount || 0) + Number(e.advance_adjusted || 0) + Number(e.note_adjusted || 0);
+    const isAdvance = e.payment_type === 'ADVANCE';
+    // (sql/106) the amount saved differs from what the agreement / PO said was due
+    const advanceChanged = isAdvance && e.advance_agreed_amount != null && Math.abs(Number(e.advance_agreed_amount) - Number(e.gross_amount ?? 0)) > 0.005;
+    const extra = detail.extraLines ?? [];
     const msme = msmeNote(e, 45);
     const history = detail.history.map((h) => ({
       action_type: HISTORY_LABEL[h.action_type] ?? h.action_type, status_by: h.status_by ?? undefined, comment: h.comment ?? undefined, created_at: h.created_at,
@@ -266,7 +273,7 @@ const PaymentApprovalPage: React.FC = () => {
       <div className="space-y-4 px-3 py-4 sm:px-5">
         <DetailHero
           icon={ClipboardCheck}
-          eyebrow="Payment"
+          eyebrow={isAdvance ? 'Advance payment' : 'Payment'}
           title={e.payment_no}
           subtitle={`${e.vendor_name ?? '—'}${e.supp_code ? ` · ${e.supp_code}` : ''}`}
           badges={(
@@ -278,12 +285,45 @@ const PaymentApprovalPage: React.FC = () => {
             </>
           )}
           metrics={[
-            { label: 'Invoices', value: rupees(e.gross_amount), valueClassName: 'text-base @md:text-lg' },
-            { label: 'TDS, advance, notes', value: `- ${rupees(deductions)}`, valueClassName: 'text-base @md:text-lg text-red-600 dark:text-red-400' },
+            { label: isAdvance ? 'Advance' : 'Invoices', value: rupees(e.gross_amount), valueClassName: 'text-base @md:text-lg' },
+            deductions < -0.005
+              ? { label: isAdvance ? 'TDS, lines' : 'TDS, advance, notes, lines', value: `+ ${rupees(-deductions)}`, valueClassName: 'text-base @md:text-lg text-emerald-700 dark:text-emerald-300' }
+              : { label: isAdvance ? 'TDS, lines' : 'TDS, advance, notes, lines', value: `- ${rupees(deductions)}`, valueClassName: 'text-base @md:text-lg text-red-600 dark:text-red-400' },
             { label: 'Net to pay supplier', value: rupees(e.net_paid), valueClassName: 'text-emerald-700 dark:text-emerald-300' },
           ]}
         />
 
+        {isAdvance && advanceChanged && (
+          <Callout tone="warning" icon={Info}>
+            <span data-testid="advance-changed-note">
+              <b>The advance amount was changed on the Payment page.</b> The {e.agreement_sno ? 'agreement' : 'PO'} says {rupees(e.advance_agreed_amount)}; this payment is for {rupees(e.gross_amount)}
+              {' '}({rupees(Math.abs(Number(e.advance_agreed_amount) - Number(e.gross_amount)))} {Number(e.gross_amount) < Number(e.advance_agreed_amount) ? 'less' : 'more'}).{' '}
+              {e.advance_change_reason
+                ? <>Reason given by {e.created_by ?? 'the person who saved it'}: <b>{e.advance_change_reason}</b></>
+                : 'No reason is on record (it was saved before a reason was required).'}
+            </span>
+          </Callout>
+        )}
+
+        {isAdvance && (
+          <Panel icon={Wallet} title="Advance to the supplier" description="Paid before any invoice - recorded as the supplier's advance once it is paid in Payment Run">
+            <FactGrid>
+              <Fact label="For">{e.agreement_sno ? `Service Agreement ${e.agreement_no ?? e.agreement_sno}` : `PO ${e.po_nos ?? e.po_basic_sno ?? '—'}${e.adv_stage_no ? ` · advance ${e.adv_stage_no}` : ''}`}</Fact>
+              {e.advance_agreed_amount != null && <Fact label={`Advance on the ${e.agreement_sno ? 'agreement' : 'PO'}`}>{rupees(e.advance_agreed_amount)}</Fact>}
+              <Fact label={advanceChanged ? 'Advance amount (changed)' : 'Advance amount'}>{rupees(e.gross_amount)}</Fact>
+              {advanceChanged && <Fact label="Reason for the change">{e.advance_change_reason || 'Not recorded'}</Fact>}
+              <Fact label="TDS held back">{Number(e.tds_amount || 0) > 0
+                ? `- ${rupees(e.tds_amount)}${detail.adjustments.find((a) => a.adj_type === 'TDS')?.ref_no ? ` · ${detail.adjustments.find((a) => a.adj_type === 'TDS')?.ref_no}` : ''}`
+                : 'No TDS'}</Fact>
+              <Fact label="Added by lines">{rupees(extra.filter((l) => lineSign(l.line_kind) > 0).reduce((t, l) => t + Number(l.amount || 0), 0))}</Fact>
+              <Fact label="Taken off by lines">{rupees(extra.filter((l) => lineSign(l.line_kind) < 0).reduce((t, l) => t + Number(l.amount || 0), 0))}</Fact>
+              <Fact label="Net to pay supplier">{rupees(e.net_paid)}</Fact>
+              <Fact label="Saved by">{e.created_by ?? '—'}</Fact>
+            </FactGrid>
+          </Panel>
+        )}
+
+        {!isAdvance && (
         <Panel icon={FileText} title={`Invoices in this payment (${detail.lines.length})`} description="With when the goods came in and when each is due" bodyClassName="p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -319,6 +359,7 @@ const PaymentApprovalPage: React.FC = () => {
             </table>
           </div>
         </Panel>
+        )}
 
         {(detail.invoices?.length ?? 0) > 0 && (() => {
           const inv = detail.invoices ?? [];
@@ -399,11 +440,26 @@ const PaymentApprovalPage: React.FC = () => {
           );
         })()}
 
-        <Panel icon={Percent} title="TDS, advances and notes" description="What was taken off the invoices to arrive at the net amount">
-          {detail.adjustments.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Nothing was deducted - the net amount is the invoice amount{e.status === 'Rejected' || e.status === 'Cancelled' ? ' (the adjustments were released when this payment ended)' : ''}.</p>
+        {/* (sql/107) the whole Service Agreement behind this payment - an agreement advance, or a bill on a PO that an agreement raised */}
+        <PaymentAgreementDetails agreements={detail.agreements} paymentSno={e.payment_sno} isAdvancePayment={isAdvance} decisionOpen={e.status === 'Pending Approval' || e.status === 'Approved'} />
+
+        <Panel
+          icon={Percent}
+          title={isAdvance ? 'TDS and extra lines' : 'TDS, advances, notes and lines'}
+          description={isAdvance ? 'The TDS held back, and values added or taken off, and debit / credit notes, typed on the Payment page' : 'What was taken off (or added to) the invoices to arrive at the net amount'}
+        >
+          {detail.adjustments.length === 0 && extra.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{isAdvance ? 'No TDS or extra lines - the net amount is the advance amount' : 'Nothing was deducted - the net amount is the invoice amount'}{e.status === 'Rejected' || e.status === 'Cancelled' ? ' (the adjustments were released when this payment ended)' : ''}.</p>
           ) : (
             <ul className="divide-y text-sm">
+              {extra.map((l) => (
+                <li key={`line-${l.line_no}`} className="flex items-center justify-between gap-3 py-2">
+                  <span>{kindLabel(l.line_kind)} · {l.description}</span>
+                  <span className={cn('font-semibold tabular-nums', lineSign(l.line_kind) > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400')}>
+                    {lineEffect(l).sign} {rupees(l.amount)}
+                  </span>
+                </li>
+              ))}
               {detail.adjustments.map((a, i) => (
                 <li key={i} className="flex items-center justify-between gap-3 py-2">
                   <span>{ADJ_LABEL[a.adj_type] ?? a.adj_type}{a.ref_no ? ` · ${a.ref_no}` : ''}{(() => { const s = detail.lines.find((x) => x.invoice_sno === a.invoice_sno)?.supplier_invoice_no; return s ? ` · ${s}` : ''; })()}</span>

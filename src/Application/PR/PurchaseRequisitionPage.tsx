@@ -18,7 +18,7 @@ import { downloadExcelTemplate, parseExcelFile } from '@/utils/excelUtils';
 import { FormSection, PageHeader } from '@/CustomComponent/PageComponents';
 import { CustomInputField } from '@/CustomComponent/InputComponents/CustomInputField';
 import { usePRBasicInfoFields, usePRItemDetailsFields, type PRItemType } from '@/FieldDatas/PRData';
-import { fetchAllProductOptions, fetchProductsByIds, getKnownProduct } from '@/utils/productSearch';
+import { fetchAllProductOptions, fetchProductsByIds, getKnownProduct, isServiceOptionValue } from '@/utils/productSearch';
 import axios from 'axios';
 import {
   createPrRecord,
@@ -420,6 +420,17 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
     setCurrentItem((prev) => {
       const updated = { ...prev, [fieldName]: value };
 
+      // The Product field also lists services (option value 'S<service_sno>'). A service line carries
+      // item_type 'service' + service_sno and no numeric prod_sno on the server; the 'S<n>' value stays in prod_sno
+      // here so the dropdown keeps showing the selection (the server treats a non-numeric prod_sno as "no product").
+      if (fieldName === 'prod_sno') {
+        const isService = !!value && (getKnownProduct(value)?.item_type === 'service' || isServiceOptionValue(value));
+        updated.item_type = isService ? 'service' : (normalizedAllowedItemTypes[0] ?? 'product');
+        updated.service_sno = isService
+          ? (getKnownProduct(value)?.service_sno ?? Number(String(value).slice(1)))
+          : '';
+      }
+
       // When product is selected, auto-fill UOM from product data (if available)
       if (fieldName === 'prod_sno' && value) {
         // Products come from the server search, so the chosen one is looked up among those already received
@@ -468,7 +479,7 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
     const id = currentItem.prod_sno;
     if (!id || getKnownProduct(id)) return;
     let cancelled = false;
-    fetchProductsByIds([id])
+    fetchProductsByIds([id], true)
       .then(() => { if (!cancelled) setKnownProductsVersion((v) => v + 1); })
       .catch(() => { /* cosmetic only: the unit list simply stays in master order */ });
     return () => { cancelled = true; };
@@ -1194,7 +1205,14 @@ const PurchaseRequisitionPage: React.FC<PRPageProps> = ({
                                     {item.item_type || '—'}
                                   </Badge>
                                 ) : field.field === 'prod_name' ? (
-                                  <span>{item.prod_name || item.service_name || '—'}</span>
+                                  <span className="inline-flex items-center gap-1.5">
+                                    {item.prod_name || item.service_name || '—'}
+                                    {item.item_type === 'service' && (
+                                      <Badge variant="outline" className="border-violet-300 bg-violet-50 px-1.5 py-0 text-[10px] font-medium text-violet-700 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-300">
+                                        Service
+                                      </Badge>
+                                    )}
+                                  </span>
                                 ) : (
                                   <span>{item[field.field] ?? '—'}</span>
                                 )}

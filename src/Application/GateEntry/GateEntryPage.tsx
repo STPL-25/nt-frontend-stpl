@@ -225,7 +225,7 @@ const GateEntryPage: React.FC = () => {
       if (form.photo) {
         const fd = new FormData();
         Object.entries(entry).forEach(([key, value]) => {
-          if (value !== undefined && value !== null) fd.append(key, String(value));
+          if (value !== undefined && value !== null) fd.append(key, Array.isArray(value) ? JSON.stringify(value) : String(value));
         });
         fd.append('photo', form.photo);
         body = fd;

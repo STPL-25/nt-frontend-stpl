@@ -44,7 +44,7 @@ import useUpdate from "@/hooks/useUpdateHook";
 import useDelete from "@/hooks/useDeleteHook";
 import { CustomInputField } from "@/CustomComponent/InputComponents/CustomInputField";
 import PermissionTable      from "@/CustomComponent/InputComponents/PermissionTableProps";
-import { useApprovalFlowHierarchy } from "@/FieldDatas/ApprovalWorkFlow";
+import { useApprovalFlowHierarchy, type CascadeOption } from "@/FieldDatas/ApprovalWorkFlow";
 import {
   socket,
   SOCKET_USER_NEW,
@@ -53,6 +53,7 @@ import {
 import {
   apiGetAllUsersSignUp,
   apiGetHierarchyDetails,
+  apiGetAllDepartments,
   apiGetScreensWithGroups,
   apiGetPermissionDetails,
   apiSaveUserPermissionsJson,
@@ -280,10 +281,17 @@ export default function PermissionManager() {
     "", null, userListRefreshKey
   );
 
-  // API: { success, data: { companies: [...] } } — ?scoped=1 limits the tree to the
-  // logged-in admin's own companies / divisions / branches
-  const { data: hierarchyRes } = useFetch<{ data?: { companies: Company[] } }>(
-    `${apiGetHierarchyDetails}?scoped=1`
+  // API: { success, data: { companies: [...] } } — the WHOLE organisation (every company, division and
+  // branch), so an admin can grant access to any of them. (Without this the screen used ?scoped=1, which
+  // limited the tree to the admin's own companies and hid every other company.)
+  const { data: hierarchyRes } = useFetch<{ data?: { companies: Company[] } }>(apiGetHierarchyDetails);
+
+  // Every department of every company, for the same reason. [] while loading so the narrower
+  // per-user DeptMaster list never flashes in; undefined (= fall back to it) only if this call fails.
+  const { data: allDeptsRes, error: allDeptsError } = useFetch<{ data?: CascadeOption[] }>(apiGetAllDepartments);
+  const fullDepartments = useMemo<CascadeOption[] | undefined>(
+    () => allDeptsRes?.data ?? (allDeptsError ? undefined : []),
+    [allDeptsRes, allDeptsError]
   );
 
   // Which users this admin may see (scope overlap, plus not-yet-assigned users)
@@ -347,7 +355,7 @@ export default function PermissionManager() {
   // branches for the dropdown; allDepartments (unfiltered, carries brn_sno/div_sno/com_sno on
   // each entry) is used below to resolve a selected department's company/division/branch.
   const { departmentOptions, allDepartments: allDeptRecords } = useApprovalFlowHierarchy(
-    [], [], selectedBranches.map(Number)
+    [], [], selectedBranches.map(Number), fullDepartments
   );
 
   // Only users inside the admin's own scope. Users with no saved scope yet stay visible so

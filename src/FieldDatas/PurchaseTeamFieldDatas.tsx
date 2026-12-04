@@ -93,7 +93,7 @@ export const usePOFormFields = (): FieldType[] => {
   return useMemo<FieldType[]>(() => [
     { field: 'po_date',           label: 'PO Date',             type: 'date',     require: false, input: true, view: true  },
     { field: 'required_date',     label: 'Required Date',       type: 'date',     require: true,  input: true, view: true  },
-    { field: 'delivery_address',  label: 'Delivery Address',    type: 'textarea', require: false, input: true, view: false, placeholder: 'Shipping / delivery address' },
+    { field: 'delivery_address',  label: 'Billing and Delivery Address', type: 'textarea', require: false, input: true, view: false, placeholder: 'Billing and delivery address' },
     { field: 'terms_conditions',  label: 'Terms & Conditions',  type: 'textarea', require: false, input: true, view: false, placeholder: 'Payment terms, warranty, etc.' },
   ], []);
 };

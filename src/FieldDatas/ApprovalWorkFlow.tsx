@@ -57,7 +57,10 @@ interface FieldType {
 export const useApprovalFlowHierarchy = (
   selectedCompany: number[] = [],
   selectedDivision: number[] = [],
-  selectedBranch: number[] = []
+  selectedBranch: number[] = [],
+  // Optional: use this department list instead of the DeptMaster dropdown source, which is narrowed to the
+  // signed-in user's own org access. Role Permissions passes the whole organisation's departments here.
+  departmentsOverride?: CascadeOption[]
 ) => {
   const hierarchyData = useAppSelector(selectCompanyHierarchy);
   const hierarchyLoading = useAppSelector(selectCompanyHierarchyLoading);
@@ -70,8 +73,8 @@ export const useApprovalFlowHierarchy = (
   // used as the source of truth for which branch a department actually belongs to (never a
   // cross-join guess). Exposed separately from the filtered dropdown options below.
   const allDepartments: CascadeOption[] = useMemo(
-    () => (masterOptions?.DeptMaster ?? []) as CascadeOption[],
-    [masterOptions?.DeptMaster]
+    () => departmentsOverride ?? ((masterOptions?.DeptMaster ?? []) as CascadeOption[]),
+    [departmentsOverride, masterOptions?.DeptMaster]
   );
 
   // Branch name lookup, used to disambiguate departments when more than one branch is selected

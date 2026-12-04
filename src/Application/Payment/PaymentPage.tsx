@@ -17,14 +17,18 @@ import { useMasterOptions } from '@/hooks/ReUsableHook/useMasterOptions';
 import { getErrorMessage } from '@/lib/errors';
 import { getVendorBillConsolidations } from '@/Services/Api';
 import {
-  payNetBills, payNetGrnPending, payNetAdjustments, payNetPreview, payNetRelease, payNetInvoiceLedger, payNetTdsSections, payNetGroup,
-  type TdsSection, type NetSummary, type GrnPendingPayment, type PayableBillNet, type PaymentAdjustments, type PaymentReleasedEvent, type NetPreview, type InvoiceLedger, type InvoicePaymentStatus, type SavedPayment,
+  payNetBills, payNetGrnPending, payNetAdjustments, payNetPreview, payNetRelease, payNetInvoiceLedger, payNetTdsSections, payNetGroup, payNetAdvancesDue,
+  type TdsSection, type NetSummary, type GrnPendingPayment, type PayableBillNet, type PaymentAdjustments, type PaymentReleasedEvent, type NetPreview, type InvoiceLedger, type InvoicePaymentStatus, type SavedPayment, type AdvanceDue,
 } from '@/Services/GrnService/paymentNetApi';
 import { socket, SOCKET_CONNECT, SOCKET_JOIN_PAYMENT, SOCKET_LEAVE_PAYMENT, SOCKET_PAYMENT_RELEASED } from '@/Services/Socket';
 import { invoiceSnosOf, keepOffered, noteSourceLine, stillPayable, withoutRedeemed } from './paymentNotesModel';
 import { amountOf, amountProblem, billKind, clampAdvances, heldBy2b, leftLine, payCap } from './partPaymentModel';
 import { cleanRateInput, enteredLine, rateProblem } from './tdsRateModel';
 import { TdsRateHistoryButton } from './TdsRateHistory';
+import { AdvanceDuePanel } from './AdvanceDuePanel';
+import { advanceTarget } from './advanceDueModel';
+import { PaymentLinesEditor } from './PaymentLinesEditor';
+import { cleanLines, lineProblems, type LineDraft } from './paymentLinesModel';
 
 /** Every payment from this screen is a bank transfer; the Payment Run decides the account and writes the file. */
 const PAYMENT_MODE = 'NEFT';
@@ -88,6 +92,8 @@ const PaymentPage: React.FC = () => {
   // (While the ledger is still loading nothing passes the filter, so entries without a file never flash up.)
   const [ledgerFailed, setLedgerFailed] = useState(false);
   const [consolidations, setConsolidations] = useState<ConsolidatedBill[]>([]);
+  // advances that have become due (quotation / PO advances and Service Agreement advances): saved here, approved, then paid in Payment Run (sql/104)
+  const [advances, setAdvances] = useState<AdvanceDue[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [listSearch, setListSearch] = useState('');
   const [searching, setSearching] = useState(false);
@@ -103,6 +109,10 @@ const PaymentPage: React.FC = () => {
   const [advAmt, setAdvAmt] = useState<Record<number, string>>({});
   const [dnPick, setDnPick] = useState<Set<number>>(new Set());
   const [cnPick, setCnPick] = useState<Set<number>>(new Set());
+  // extra lines typed on this payment (sql/104): add / subtract a value, debit / credit note
+  const [lines, setLines] = useState<LineDraft[]>([]);
+  const lineSeq = useRef(0);
+  const nextLineId = () => { lineSeq.current += 1; return lineSeq.current; };
   // answer to "redeem the supplier's unredeemed debit / credit notes in this bill?" (null = not asked yet)
   const [redeemChoice, setRedeemChoice] = useState<'yes' | 'no' | null>(null);
   const [applyTds, setApplyTds] = useState(true);
@@ -167,6 +177,14 @@ const PaymentPage: React.FC = () => {
       } catch {
         setConsolidations([]);
       }
+      // Advances waiting to be saved for approval - never blocks the bills; a failure just leaves the list empty.
+      try {
+        const adv = await axios.get(payNetAdvancesDue, { params });
+        setAdvances(adv?.data?.data ?? []);
+      } catch {
+        setAdvances([]);
+        toast.warning('Could not load the advances that are due - press Refresh to retry.');
+      }
     } catch (error) {
       toast.error(getErrorMessage(error, 'Failed to load payments'));
       setBills([]);
@@ -226,6 +244,13 @@ const PaymentPage: React.FC = () => {
       [g.vendorName, g.poNo, ...g.bills.map((b) => `${b.bill_no} ${b.supplier_invoice_no ?? ''}`)].some((v) => String(v ?? '').toLowerCase().includes(q)));
   }, [groups, listSearch]);
 
+  const filteredAdvances = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+    if (!q) return advances;
+    return advances.filter((a) => [a.vendor_name, a.po_no, a.agreement_no, advanceTarget(a)].some((v) => String(v ?? '').toLowerCase().includes(q)));
+  }, [advances, listSearch]);
+  const advanceKey = (a: AdvanceDue) => `adv:${a.advance_due_sno}`;
+  const activeAdvance = advances.find((a) => advanceKey(a) === selectedKey) ?? null;
   const activeGroup = groups.find((g) => g.key === selectedKey) ?? null;
   // the ticks stay when another PO is opened: one save can pay several POs and several suppliers
   const pickGroup = (g: PayGroup) => { setSelectedKey(g.key); };
@@ -257,8 +282,10 @@ const PaymentPage: React.FC = () => {
     ...selectedBills.map((b) => amountProblem(b, payAmt)),
     ...[...new Set(selectedBills.map((b) => b.invoice_sno))].map((id) => (tdsSection[id] ? rateProblem(tdsRate[id]) : '')),
   ].filter(Boolean);
+  // an extra line that cannot be saved (no description, no amount) holds the single-supplier preview and save back
+  const lineIssues = lineProblems(lines);
 
-  const toggleRow = (bill: PayableBillNet) => {
+  const toggleRow =(bill: PayableBillNet) => {
     if (blockReason(bill)) return;
     setSelected((prev) => {
       const next = new Set(prev);
@@ -333,6 +360,7 @@ const PaymentPage: React.FC = () => {
       setAdvAmt({});
       setDnPick(new Set());
       setCnPick(new Set());
+      setLines([]);
       setRedeemChoice(null);
       setPreview(null);
     }
@@ -396,6 +424,7 @@ const PaymentPage: React.FC = () => {
       ...[...dnPick].map((id) => ({ type: 'DEBIT', note_sno: id })),
       ...[...cnPick].map((id) => ({ type: 'CREDIT', note_sno: id })),
     ],
+    lines: cleanLines(lines),
     tds_overrides: [...new Set(selectedBills.map((b) => b.invoice_sno))].map((id) => ({ invoice_sno: id, section: tdsSection[id] ?? '', rate: tdsSection[id] ? (tdsRate[id] ?? '') : '' })),
   });
 
@@ -408,6 +437,7 @@ const PaymentPage: React.FC = () => {
   useEffect(() => {
     if (!selectedVendorSno || selectedBills.length === 0 || !adj) { setPreview(null); return; }
     if (amountProblems.length > 0) { setPreview(null); setPreviewError(amountProblems[0]); return; }
+    if (lineIssues.length > 0) { setPreview(null); setPreviewError(lineIssues[0]); return; }
     let cancelled = false;
     const t = setTimeout(async () => {
       try {
@@ -423,7 +453,7 @@ const PaymentPage: React.FC = () => {
     }, 300);
     return () => { cancelled = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, payAmt, advAmt, dnPick, cnPick, applyTds, tdsSection, tdsRate, adj]);
+  }, [selected, payAmt, advAmt, dnPick, cnPick, lines, applyTds, tdsSection, tdsRate, adj]);
 
   const billsOfGroup = (key: string) => selectedBills.filter((b) => payKeyOf(b) === key);
   const bodyForGroup = (key: string) => ({
@@ -528,6 +558,7 @@ const PaymentPage: React.FC = () => {
       if (!row?.payment_no) toast.success('Payment saved');
       else if (row.status === 'Pending Approval') toast.success(`Payment ${row.payment_no} saved (${money(row.net_paid)}) - sent to ${row.current_approver_id ?? 'the approver'} for approval`);
       else toast.success(`Payment ${row.payment_no} saved (${money(row.net_paid)}) and approved - no approval workflow is set for this department. It is waiting in Payment Run.`);
+      setLines([]);
       await handleSearch();
     } catch (error) {
       toast.error(getErrorMessage(error, 'Failed to save the payment. Try again.'));
@@ -583,12 +614,33 @@ const PaymentPage: React.FC = () => {
         />
         <SearchInput value={listSearch} onChange={setListSearch} placeholder="Search supplier, PO, invoice no…" />
       </div>
-      {searching && groups.length === 0 ? (
+      {searching && groups.length === 0 && advances.length === 0 ? (
         <p className="p-6 text-center text-sm text-muted-foreground">Loading…</p>
-      ) : filteredGroups.length === 0 ? (
+      ) : filteredGroups.length === 0 && filteredAdvances.length === 0 ? (
         <p className="p-6 text-center text-sm text-muted-foreground">{listSearch ? 'No matches found' : 'Nothing pending for payment'}</p>
       ) : (
-        filteredGroups.map((g) => {
+        <>
+        {filteredAdvances.length > 0 && (
+          <>
+            <p className="px-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Advances due ({filteredAdvances.length})</p>
+            {filteredAdvances.map((a) => (
+              <SelectableCard key={advanceKey(a)} selected={advanceKey(a) === selectedKey} onClick={() => { setSelectedKey(advanceKey(a)); closeSheet(); }}>
+                <span className="block truncate text-sm font-semibold">{a.vendor_name ?? '—'}</span>
+                <span className="mt-0.5 block truncate text-xs text-muted-foreground">{advanceTarget(a)}{a.com_name ? ` · ${a.com_name}` : ''}</span>
+                <span className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <StatusPill tone="violet">Advance</StatusPill>
+                  {a.is_overdue ? <StatusPill tone="danger">Overdue</StatusPill> : <StatusPill tone="warning">Due {dateOnly(a.due_date)}</StatusPill>}
+                </span>
+                <span className="mt-2 flex justify-between text-xs">
+                  <span className="text-muted-foreground">Advance</span>
+                  <span className="font-semibold text-primary tabular-nums">{money(a.amount)}</span>
+                </span>
+              </SelectableCard>
+            ))}
+            {filteredGroups.length > 0 && <p className="px-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Bills</p>}
+          </>
+        )}
+        {filteredGroups.map((g) => {
           const awaited = g.bills.length === 0;
           // the invoice the GRN captured, even though it is not a payable bill yet
           const grnInvoiceLabel = (poNo: string | null) => {
@@ -611,7 +663,8 @@ const PaymentPage: React.FC = () => {
               </span>
             </SelectableCard>
           );
-        })
+        })}
+        </>
       )}
     </>
   );
@@ -931,8 +984,8 @@ const PaymentPage: React.FC = () => {
         <Panel icon={Wallet} title={`Pay ${selectedGroupKeys.length} payments together`} description="Bills ticked on several suppliers or companies are saved in one go - one payment per supplier and company, each sent for approval">
           <div className="space-y-4">
             <Callout tone="info" icon={Info}>
-              Advances and debit / credit notes are not netted in a multi-supplier save. To use them for a supplier, untick the other suppliers and save that
-              supplier on its own.
+              Advances, debit / credit notes and extra lines (add / subtract a value) are not netted in a multi-supplier save. To use them for a supplier,
+              untick the other suppliers and save that supplier on its own.
             </Callout>
             <div className="overflow-x-auto rounded-xl border">
               <Table>
@@ -1012,8 +1065,8 @@ const PaymentPage: React.FC = () => {
             )}
             {(adj.pendingAdvances ?? []).filter((a) => activePoSnos.includes(a.po_basic_sno)).map((a) => (
               <Callout key={a.payment_sno} tone="warning" icon={Info}>
-                An advance of <b>{money(a.amount)}</b> ({a.payment_no}) is approved for this PO but not paid yet. Pay it in <b>Payment Run</b> first and it will be
-                netted off this bill; saving now pays the bill without it.
+                An advance of <b>{money(a.amount)}</b> ({a.payment_no}) is {a.status === 'Pending Approval' ? 'waiting for approval' : 'approved and waiting in Payment Run'} for this
+                PO but not paid yet. Once it is paid in <b>Payment Run</b> it is netted off this bill; saving now pays the bill without it.
               </Callout>
             ))}
             {hasPendingNotes && (
@@ -1095,6 +1148,7 @@ const PaymentPage: React.FC = () => {
                 ))}
               </div>
             </div>
+            <PaymentLinesEditor lines={lines} onChange={setLines} nextId={nextLineId} disabled={releasing} title="Extra lines (add / subtract a value, debit note, credit note)" />
             <label className="flex items-center gap-2 text-xs">
               <Checkbox checked={applyTds} onCheckedChange={(v) => setApplyTds(v === true)} /> Deduct TDS where a section is chosen
             </label>
@@ -1109,6 +1163,8 @@ const PaymentPage: React.FC = () => {
                     <div className="flex justify-between text-red-700"><span>Less advance adjusted</span><span>- {money(sum.advance_adjusted)}</span></div>
                     <div className="flex justify-between text-red-700"><span>Less debit notes</span><span>- {money(sum.debit_notes)}</span></div>
                     <div className="flex justify-between text-green-700"><span>Add credit notes</span><span>+ {money(sum.credit_notes)}</span></div>
+                    {Number(sum.line_add) > 0 && <div className="flex justify-between text-green-700"><span>Add lines (values, credit notes)</span><span>+ {money(sum.line_add)}</span></div>}
+                    {Number(sum.line_less) > 0 && <div className="flex justify-between text-red-700"><span>Less lines (values, debit notes)</span><span>- {money(sum.line_less)}</span></div>}
                     <div className="flex justify-between border-t pt-2 text-base font-semibold"><span>Amount to pay supplier</span><span>{money(sum.net_paid)}</span></div>
                   </div>
                   <div className="text-xs">
@@ -1154,8 +1210,8 @@ const PaymentPage: React.FC = () => {
                 <Button
                   type="button"
                   onClick={handleReleasePayment}
-                  disabled={releasing || !sum || amountProblems.length > 0 || (hasPendingNotes && !redeemChoice)}
-                  title={amountProblems[0] ?? (hasPendingNotes && !redeemChoice ? 'Answer the redeem question for pending debit / credit notes first' : undefined)}
+                  disabled={releasing || !sum || amountProblems.length > 0 || lineIssues.length > 0 || (hasPendingNotes && !redeemChoice)}
+                  title={amountProblems[0] ?? lineIssues[0] ?? (hasPendingNotes && !redeemChoice ? 'Answer the redeem question for pending debit / credit notes first' : undefined)}
                   className="h-9 shrink-0 bg-blue-600 hover:bg-blue-700"
                 >
                   {releasing ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
@@ -1169,25 +1225,39 @@ const PaymentPage: React.FC = () => {
     </div>
   ) : null;
 
+  // an advance picked on the left: its own editable payment (amount + extra lines) that goes for approval
+  const advanceDetail = activeAdvance ? (
+    <div className="space-y-4 p-3 sm:space-y-5 sm:p-5 lg:p-6">
+      <AdvanceDuePanel
+        key={activeAdvance.advance_due_sno}
+        advance={activeAdvance}
+        canSubmit={canSubmit}
+        tdsSections={tdsMaster}
+        onSaved={(row) => { lastReleasedNo.current = row?.payment_no ?? null; }}
+        onDone={async () => { setSelectedKey(null); await handleSearch({ keep: selected }); }}
+      />
+    </div>
+  ) : null;
+
   return (
     <>
     <SidebarDetailLayout
       sidebarTitle="Payment"
-      sidebarCount={groups.length}
-      sidebarCountLabel="PO"
+      sidebarCount={groups.length + advances.length}
+      sidebarCountLabel="item"
       sidebarCountQualifier="open"
       listItems={sidebar}
-      hasSelection={!!activeGroup}
-      detailContent={detail}
+      hasSelection={!!activeGroup || !!activeAdvance}
+      detailContent={advanceDetail ?? detail}
       emptyContent={
         <DetailEmptyState
           icon={Wallet}
-          title={groups.length === 0 ? 'Nothing pending for payment' : 'Pick a PO'}
-          description="Choose a PO on the left to see its invoices, GST, debit / credit notes, advances and TDS breakup, and to release payment."
+          title={groups.length + advances.length === 0 ? 'Nothing pending for payment' : 'Pick a PO or an advance'}
+          description="Choose a PO on the left to see its invoices, GST, debit / credit notes, advances and TDS breakup, and to release payment - or an advance that is due, to save it for approval."
         />
       }
-      mobileListLabel="PO list"
-      mobileSelectionTitle={activeGroup?.poNo ?? undefined}
+      mobileListLabel="Payment list"
+      mobileSelectionTitle={activeAdvance ? advanceTarget(activeAdvance) : (activeGroup?.poNo ?? undefined)}
     />
     </>
   );

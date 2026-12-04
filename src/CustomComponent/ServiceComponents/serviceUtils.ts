@@ -181,6 +181,63 @@ export const entersAmountPerCycle = (type?: string) => type === 'VARIABLE_RECURR
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+// ─── Advance (backend sql/177) ─────────────────────────────────────────────
+
+/**
+ * An optional advance on a Fixed / Unfixed agreement. Returnable = a deposit the supplier gives back at the end;
+ * Non-Returnable = paid to the supplier and not given back (adjusted against what is owed). It is copied onto every
+ * Service PO raised for the agreement, so every login that sees the PO sees the advance too.
+ */
+export type AdvanceType = 'RETURNABLE' | 'NON_RETURNABLE';
+
+export const ADVANCE_TYPES: AdvanceType[] = ['RETURNABLE', 'NON_RETURNABLE'];
+
+export const ADVANCE_TYPE_LABEL: Record<AdvanceType, string> = {
+  RETURNABLE: 'Returnable Advance',
+  NON_RETURNABLE: 'Non-Returnable Advance',
+};
+
+export const ADVANCE_TYPE_HINT: Record<AdvanceType, string> = {
+  RETURNABLE: 'A deposit the supplier gives back when the agreement ends',
+  NON_RETURNABLE: 'Paid to the supplier and not given back',
+};
+
+/** Anything carrying the two columns: an agreement row, a cycle row, a PO header, a supplier PO. */
+export interface AdvanceFields { advance_type?: string | null; advance_amount?: number | string | null }
+
+export const isAdvanceType = (v: unknown): v is AdvanceType => v === 'RETURNABLE' || v === 'NON_RETURNABLE';
+
+/** True when the row really carries an advance (a type and a positive amount). */
+export const hasAdvance = (row?: AdvanceFields | null): boolean =>
+  !!row && isAdvanceType(row.advance_type) && Number(row.advance_amount) > 0;
+
+/** "Returnable Advance" - '' when the row has no advance. */
+export const advanceTypeLabel = (row?: AdvanceFields | null): string =>
+  row && isAdvanceType(row.advance_type) ? ADVANCE_TYPE_LABEL[row.advance_type] : '';
+
+/** "A deposit the supplier gives back when the agreement ends" - '' when the row has no advance. */
+export const advanceTypeHint = (row?: AdvanceFields | null): string =>
+  row && isAdvanceType(row.advance_type) ? ADVANCE_TYPE_HINT[row.advance_type] : '';
+
+/** "Returnable Advance · ₹50,000" - one line for lists, '' when there is none. */
+export const advanceSummary = (row?: AdvanceFields | null): string =>
+  hasAdvance(row) ? `${advanceTypeLabel(row)} · ${formatINR(row!.advance_amount)}` : '';
+
+/**
+ * What each supplier's PO carries when the agreement's advance is split with the supplier split: by share %, the last
+ * supplier taking the rounding remainder - the same arithmetic as sp_nt_ApproveServicePoCycle, so the approver sees
+ * the amounts the POs will actually show. A share that rounds to nothing comes back as 0.
+ */
+export function previewAdvanceShares(advance: number, sharePcts: (number | null | undefined)[]): number[] {
+  let assigned = 0;
+  return sharePcts.map((pct, i) => {
+    const isLast = i === sharePcts.length - 1;
+    const amt = isLast ? round2(advance - assigned) : round2((advance * Number(pct ?? 0)) / 100);
+    assigned += amt;
+    return amt > 0 ? amt : 0;
+  });
+}
+
 // ─── Suppliers (one agreement, several suppliers) ──────────────────────────
 
 export interface SupplierShare {
@@ -285,6 +342,9 @@ export interface AgreementTerms {
   remarks?: string | null;
   terms_conditions?: string | null;
   ceiling_amount?: number | null;
+  /** sql/177 */
+  advance_type?: string | null;
+  advance_amount?: number | null;
   suppliers?: SupplierShare[] | null;
   /** Statutory agreements only (sql/157) */
   statutory_due?: Partial<StatutoryDueInfo> | null;
@@ -298,6 +358,7 @@ export function termsFromRow(row: any): AgreementTerms {
     period_start_date: row.period_start_date, period_end_date: row.period_end_date,
     agreement_doc_url: row.agreement_doc_url, remarks: row.remarks, terms_conditions: row.terms_conditions,
     ceiling_amount: row.ceiling_amount, suppliers: row.vendors ?? [],
+    advance_type: row.advance_type ?? null, advance_amount: row.advance_amount ?? null,
     statutory_due: row.statutory_due ?? null,
   };
 }
@@ -324,6 +385,9 @@ export function diffTerms(prev: AgreementTerms | null | undefined, cur: Agreemen
   cmp('PO generation day', prev.po_generation_day, cur.po_generation_day, plain);
   cmp('Notify before', prev.notify_days_before, cur.notify_days_before, days);
   cmp('Ceiling per cycle', prev.ceiling_amount, cur.ceiling_amount, money);
+  // Advance: type and amount read as one value, so "Returnable ₹50,000 -> Non-Returnable ₹20,000" is a single change
+  const adv = (t: AgreementTerms) => (hasAdvance(t) ? advanceSummary(t) : 'None');
+  cmp('Advance', adv(prev), adv(cur), plain);
 
   // Supplier split
   const prevMap = new Map((prev.suppliers ?? []).map((s) => [String(s.vendor_sno), s]));

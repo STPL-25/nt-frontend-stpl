@@ -3,6 +3,7 @@ import {
   buildEditPayload,
   draftTotal,
   formatWhen,
+  forwardHasNoTarget,
   initEditDraft,
   lineTotal,
   personLabel,
@@ -127,5 +128,29 @@ describe("small formatters", () => {
     expect(successMessage("forward", "GM")).toBe("Forwarded to GM");
     expect(successMessage("send_back", null)).toBe("PR sent back");
     expect(successMessage("edit")).toMatch(/restarted/);
+  });
+});
+
+describe("forwardHasNoTarget", () => {
+  const stage = (seq: number, can_forward: string) => ({ seq, can_forward }) as any;
+  const ctx = (summary: object, stages: any[]) =>
+    ({ summary: { has_instance: true, can_approve: true, can_forward: false, current_seq: 0, ...summary }, stages }) as any;
+
+  it("is true when the current stage may forward but the workflow has no later stage", () => {
+    expect(forwardHasNoTarget(ctx({}, [stage(0, "Y")]))).toBe(true);
+  });
+  it("is false when there is a later stage (the engine then offers Forward itself)", () => {
+    expect(forwardHasNoTarget(ctx({ can_forward: true }, [stage(0, "Y"), stage(1, "Y")]))).toBe(false);
+    expect(forwardHasNoTarget(ctx({}, [stage(0, "Y"), stage(1, "N")]))).toBe(false);
+  });
+  it("is false when forwarding is not switched on for the current stage", () => {
+    expect(forwardHasNoTarget(ctx({}, [stage(0, "N")]))).toBe(false);
+  });
+  it("is false when the caller cannot act, or there is no engine record", () => {
+    expect(forwardHasNoTarget(ctx({ can_approve: false }, [stage(0, "Y")]))).toBe(false);
+    expect(forwardHasNoTarget(ctx({ has_instance: false }, [stage(0, "Y")]))).toBe(false);
+    expect(forwardHasNoTarget(ctx({ current_seq: null }, [stage(0, "Y")]))).toBe(false);
+    expect(forwardHasNoTarget(null)).toBe(false);
+    expect(forwardHasNoTarget({ summary: null, stages: [] })).toBe(false);
   });
 });

@@ -1,19 +1,19 @@
 import { useMemo } from 'react';
 import {
   CalendarClock, ChevronRight, FileSignature, FileText, ExternalLink, GitCompare, Landmark, Layers,
-  RotateCcw, ScrollText, StickyNote, Users, Wallet,
+  HandCoins, RotateCcw, ScrollText, StickyNote, Users, Wallet,
 } from 'lucide-react';
 import { getAuthFileUrl } from '@/Services/authUrl';
 import { usePermissions } from '@/globalState/hooks/usePermissions';
 import { useAppState } from '@/imports';
 import SidebarDetailLayout from '@/LayoutComponent/SidebarDetailLayout';
 import {
-  ApprovalActivity, ApprovalDecisionDialog, ApprovalStepper, Callout, DecisionButtons, DetailEmptyState,
+  AdvanceBadge, ApprovalActivity, ApprovalDecisionDialog, ApprovalStepper, Callout, DecisionButtons, DetailEmptyState,
   DetailHero, Fact, FactGrid, Panel, SelectableCard, StatusPill, StickyActionBar, SupplierSplitTable, SupplierSummary, TypeBadge,
 } from '@/CustomComponent/ServiceComponents/ServiceParts';
 import {
-  AGREEMENT_STATUS, STATUTORY_AMOUNT_LABEL, STATUTORY_TAB_LABEL, approvalRoutes, diffTerms, entersAmountPerCycle, formatDate, formatINR,
-  isStatutoryAgreement, parseStages, statusMeta, termsFromRow, type ApprovalAction,
+  AGREEMENT_STATUS, STATUTORY_AMOUNT_LABEL, STATUTORY_TAB_LABEL, advanceTypeHint, advanceTypeLabel, approvalRoutes, diffTerms, entersAmountPerCycle,
+  formatDate, formatINR, hasAdvance, isStatutoryAgreement, parseStages, previewAdvanceShares, statusMeta, termsFromRow, type ApprovalAction,
 } from '@/CustomComponent/ServiceComponents/serviceUtils';
 
 // ─── SP response mapping (sp_nt_GetServiceAgreementsForApproval) ───────────
@@ -25,6 +25,7 @@ import {
 // notify_days_before | period_start_date | period_end_date |
 // agreement_doc_url | remarks | terms_conditions | current_approver_id |
 // status | created_by | created_at | stage_order_json (JSON) | ceiling_amount |
+// advance_type (RETURNABLE | NON_RETURNABLE) | advance_amount (sql/177) |
 // facility_type / facility_ref_no / sanctioned_amount / drawing_power /
 // rate_type / benchmark_rate_pct / spread_pct / interest_rate_pct (Statutory) |
 // version_no | submit_action (SUBMITTED | RESUBMITTED | RENEWED) |
@@ -89,6 +90,12 @@ function AgreementListCard({ agreement, isSelected, onClick }: { agreement: any;
           <span className="flex justify-between gap-3">
             <span className="text-muted-foreground">Submission</span>
             <span className="text-right font-medium">{agreement.submit_action === 'RENEWED' ? 'Renewal' : 'Edited'} · v{agreement.version_no}</span>
+          </span>
+        )}
+        {hasAdvance(agreement) && (
+          <span className="flex items-center justify-between gap-3">
+            <span className="text-muted-foreground">Advance</span>
+            <AdvanceBadge row={agreement} />
           </span>
         )}
         {agreement.period_start_date && (
@@ -215,6 +222,32 @@ function AgreementDetailPanel({ agreement, handleAction }: { agreement: any; han
                   suppliers={vendors.map((v) => ({ vendor_name: v.vendor_name, amount: v.share_amount, pct: v.share_pct }))}
                   amountLabel="Amount per cycle"
                 />
+              </Panel>
+            )}
+
+            {!statutory && hasAdvance(agreement) && (
+              <Panel
+                icon={HandCoins}
+                title="Advance"
+                description="Shown on every Service PO raised for this agreement; goes to Payment Run as soon as this agreement is approved"
+                action={<AdvanceBadge row={agreement} />}
+              >
+                <FactGrid>
+                  <Fact label="Type">{advanceTypeLabel(agreement)}</Fact>
+                  <Fact label="Amount">{formatINR(agreement.advance_amount)}</Fact>
+                </FactGrid>
+                <p className="mt-3 text-xs text-muted-foreground">{advanceTypeHint(agreement)}.</p>
+                {vendors.length > 1 && (
+                  <div className="mt-3 space-y-1 border-t pt-3 text-xs">
+                    <p className="font-medium text-muted-foreground">Each supplier&apos;s PO will show their share</p>
+                    {previewAdvanceShares(Number(agreement.advance_amount), vendors.map((v) => v.share_pct)).map((amt, i) => (
+                      <p key={i} className="flex justify-between gap-3">
+                        <span className="min-w-0 truncate">{vendors[i].vendor_name ?? `Supplier ${i + 1}`}</span>
+                        <span className="font-semibold tabular-nums">{formatINR(amt)}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
               </Panel>
             )}
 

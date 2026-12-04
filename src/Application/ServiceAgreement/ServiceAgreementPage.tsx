@@ -11,27 +11,29 @@ import {
 import {
   FileText, Building2, RefreshCw, Send, Repeat, Wallet, CalendarClock, Bell, ClipboardList,
   Pencil, Loader2, Briefcase, ScrollText, Check, FilePlus2, AlertCircle, SearchX, Layers,
-  History, RotateCcw, FileSignature, Landmark,
+  History, RotateCcw, FileSignature, Landmark, ShieldCheck,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { EmptyState, PageHeader } from '@/CustomComponent/PageComponents';
 import {
-  Callout, FilterChips, Panel, SearchInput, StatusPill, SupplierSummary, TypeBadge,
+  AdvanceBadge, Callout, FilterChips, Panel, SearchInput, StatusPill, SupplierSummary, TypeBadge,
 } from '@/CustomComponent/ServiceComponents/ServiceParts';
 import {
-  AGREEMENT_STATUS, buildSupplierPayload, dateOnly, emptyStatutoryDue, emptySupplierRow,
+  AGREEMENT_STATUS, buildSupplierPayload, dateOnly, emptyStatutoryDue, emptySupplierRow, hasAdvance, isAdvanceType,
   entersAmountPerCycle, formatDate, formatINR, isStatutoryAgreement, statusMeta, statutoryDueFromRow, statutoryDuePayload,
   statutoryDueProblem, statutoryDueSummary, suggestRenewalTerm, validateSuppliers,
   type StatutoryDueForm, type StatutoryDueInfo, type SupplierRowValue, type SupplierShare,
 } from '@/CustomComponent/ServiceComponents/serviceUtils';
 import { SupplierSplitEditor } from '@/CustomComponent/ServiceComponents/SupplierSplitEditor';
+import { AdvanceEditor } from '@/CustomComponent/ServiceComponents/AdvanceEditor';
 import { StatutoryDueEditor } from '@/CustomComponent/ServiceComponents/StatutoryDueEditor';
 import { AgreementHistoryDialog } from '@/CustomComponent/ServiceComponents/AgreementHistoryDialog';
+import { AmcWarrantyCovers, type AmcWarrantyCover } from '@/CustomComponent/ServiceComponents/AmcWarrantyCovers';
 import { DocLink, SignedAgreementDialog } from '@/CustomComponent/ServiceComponents/ServiceUploads';
 import { CustomInputField } from '@/CustomComponent/InputComponents/CustomInputField';
 import { useServiceAgreementFields, type ServiceAgreementKind as AgreementType } from '@/FieldDatas/ServiceAgreementData';
 import axios from 'axios';
-import { createServiceAgreement, updateServiceAgreement, getServiceAgreements } from '@/Services/Api';
+import { createServiceAgreement, updateServiceAgreement, getServiceAgreements, getAmcWarrantyCovers } from '@/Services/Api';
 import { toast } from 'sonner';
 import { usePermissions } from '@/globalState/hooks/usePermissions';
 import type { FieldType } from '@/FieldDatas/fieldType/fieldType';
@@ -56,6 +58,8 @@ interface AgreementRow {
   po_generation_day?: number; notify_days_before?: number;
   period_start_date: string; period_end_date: string;
   agreement_doc_url: string; remarks?: string; terms_conditions?: string;
+  /** Optional advance (sql/177): Returnable or Non-Returnable, with its amount */
+  advance_type?: string | null; advance_amount?: number | null;
   /** Signed copy uploaded after approval — newest first; signed_doc_url is the current one. */
   signed_docs?: { signed_doc_sno: number; doc_url: string; uploaded_by: string; uploaded_at: string }[];
   signed_doc_url?: string | null;
@@ -186,6 +190,9 @@ function validateAgreementForm(args: {
   } else {
     const supplierError = validateSuppliers(formData.vendors ?? [], totalPerCycle(formData));
     if (supplierError) errs.vendors = supplierError;
+    // the advance is optional, but once a type is chosen it needs an amount
+    if (formData.advance_type && !isAdvanceType(formData.advance_type)) errs.advance_amount = 'Choose Returnable or Non-Returnable advance';
+    else if (formData.advance_type && !(Number(formData.advance_amount) > 0)) errs.advance_amount = 'Enter the advance amount (greater than zero)';
   }
   return errs;
 }
@@ -279,12 +286,21 @@ const AgreementFormSections: React.FC<{
         error={errors.statutory_due}
       />
     ) : (
-      <SupplierSplitEditor
-        rows={(formData.vendors as SupplierRowValue[]) ?? [emptySupplierRow()]}
-        onChange={(rows) => onChange('vendors', rows)}
-        total={totalPerCycle(formData)}
-        error={errors.vendors}
-      />
+      <>
+        <SupplierSplitEditor
+          rows={(formData.vendors as SupplierRowValue[]) ?? [emptySupplierRow()]}
+          onChange={(rows) => onChange('vendors', rows)}
+          total={totalPerCycle(formData)}
+          error={errors.vendors}
+        />
+        <AdvanceEditor
+          type={String(formData.advance_type ?? '')}
+          amount={formData.advance_amount ?? ''}
+          onChange={({ advance_type, advance_amount }) => { onChange('advance_type', advance_type); onChange('advance_amount', advance_amount); }}
+          perCycle={totalPerCycle(formData)}
+          error={errors.advance_amount}
+        />
+      </>
     ),
   };
 
@@ -375,6 +391,8 @@ const EditAgreementDialog: React.FC<{
       period_start_date: term.start, period_end_date: term.end,
       agreement_document: null, agreement_doc_url: row.agreement_doc_url,
       remarks: row.remarks ?? '', terms_conditions: row.terms_conditions ?? '',
+      advance_type: isAdvanceType(row.advance_type) ? row.advance_type : '',
+      advance_amount: isAdvanceType(row.advance_type) && row.advance_amount != null ? row.advance_amount : '',
       statutory_due: statutoryDueFromRow(row.statutory_due),
     };
   });
@@ -499,7 +517,7 @@ const StatutoryRowNote: React.FC<{ row: AgreementRow }> = ({ row }) => {
 };
 
 type StatusFilter = 'ALL' | 'P' | 'A' | 'R' | 'X';
-type PageView = 'create' | 'list';
+type PageView = 'create' | 'list' | 'covers';
 
 const ServiceAgreementPage: React.FC = () => {
   const { canCreate, canEdit } = usePermissions();
@@ -508,7 +526,7 @@ const ServiceAgreementPage: React.FC = () => {
 
   // View-only users have nothing to do on the create form, so they only get the list.
   const [requestedView, setView] = useState<PageView>('create');
-  const view: PageView = canSubmit ? requestedView : 'list';
+  const view: PageView = canSubmit || requestedView === 'covers' ? requestedView : 'list';
 
   const [agreementType, setAgreementType] = useState<AgreementType>('FIXED_RECURRING');
 
@@ -536,6 +554,8 @@ const ServiceAgreementPage: React.FC = () => {
       else d[field.field] = '';
     });
     d.vendors = [emptySupplierRow()];
+    d.advance_type = '';
+    d.advance_amount = '';
     d.statutory_due = emptyStatutoryDue();
     return d;
   }, []);
@@ -651,6 +671,14 @@ const ServiceAgreementPage: React.FC = () => {
   const { data: agreementsRes, loading: loadingAgreements } = useFetch<{ success: boolean; data: AgreementRow[] }>(
     getServiceAgreements, '', null, refreshKey
   );
+  // AMC / Warranty / Others tab (sql/175): covers on approved GRNs. Re-read whenever the tab is opened, because the
+  // GRN is approved on another screen.
+  const [coversKey, setCoversKey] = useState(0);
+  const { data: coversRes, loading: loadingCovers, error: coversError } = useFetch<{ success: boolean; data: AmcWarrantyCover[] }>(
+    getAmcWarrantyCovers, '', null, coversKey
+  );
+  const covers = useMemo(() => coversRes?.data ?? [], [coversRes]);
+
   // The old Statutory LOAN agreements (they carry a facility type) stay in the database but are not listed;
   // Statutory due agreements (sql/157) are.
   const agreements = useMemo(
@@ -781,6 +809,7 @@ const ServiceAgreementPage: React.FC = () => {
                       {row.rate_amount != null ? formatINR(row.rate_amount) : '—'}
                       {row.rate_uom_name && <span className="ml-1 text-xs text-muted-foreground">/ {row.rate_uom_name}</span>}
                       {row.statutory_due?.amount_type === 'UNFIXED' && <span className="block text-[11px] text-muted-foreground">estimate per due</span>}
+                      <AdvanceBadge row={row} className="mt-1" />
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                       {formatDate(row.period_start_date)} – {formatDate(row.period_end_date)}
@@ -834,6 +863,12 @@ const ServiceAgreementPage: React.FC = () => {
                       </div>
                     </>
                   )}
+                  {!isStatutoryAgreement(row.service_type_code) && hasAdvance(row) && (
+                    <div className="col-span-2">
+                      <dt className="text-muted-foreground">Advance</dt>
+                      <dd className="mt-0.5"><AdvanceBadge row={row} /></dd>
+                    </div>
+                  )}
                   <div className="col-span-2">
                     <dt className="text-muted-foreground">Period</dt>
                     <dd className="mt-0.5 font-medium">{formatDate(row.period_start_date)} – {formatDate(row.period_end_date)}</dd>
@@ -853,18 +888,24 @@ const ServiceAgreementPage: React.FC = () => {
       <PageHeader
         icon={FileText}
         title="Service Agreements"
-        description="Fixed and Unfixed agreements raise a PO each cycle; Statutory dues are paid on Statutory Payments"
+        description="Fixed and Unfixed agreements raise a PO each cycle; Statutory dues are paid on Statutory Payments; AMC / Warranty covers have their own tab"
       />
 
       <div className="w-full space-y-5 px-2 pb-6 pt-1 sm:px-3 lg:px-5">
-        <Tabs value={view} onValueChange={(v) => setView(v as PageView)}>
+        <Tabs value={view} onValueChange={(v) => { setView(v as PageView); if (v === 'covers') setCoversKey((k) => k + 1); }}>
           <TabsList className="h-10 w-full sm:w-fit">
             {canSubmit && (
-              <TabsTrigger value="create" className="px-4"><FilePlus2 size={15} /> New agreement</TabsTrigger>
+              <TabsTrigger value="create" className="px-3 sm:px-4"><FilePlus2 size={15} /> New<span className="hidden sm:inline">agreement</span></TabsTrigger>
             )}
-            <TabsTrigger value="list" className="px-4">
-              <ClipboardList size={15} /> All agreements
+            <TabsTrigger value="list" className="px-3 sm:px-4">
+              <ClipboardList size={15} /> All<span className="hidden sm:inline">agreements</span>
               <span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums text-muted-foreground">{statusCounts.ALL}</span>
+            </TabsTrigger>
+            <TabsTrigger value="covers" className="px-3 sm:px-4">
+              <ShieldCheck size={15} /> AMC / Warranty
+              {!loadingCovers && !coversError && (
+                <span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums text-muted-foreground">{covers.length}</span>
+              )}
             </TabsTrigger>
           </TabsList>
 
@@ -976,6 +1017,16 @@ const ServiceAgreementPage: React.FC = () => {
                 <TabsContent value="statutory" className="mt-4">{renderRows(rowsByTab.statutory)}</TabsContent>
               </Tabs>
             </Panel>
+          </TabsContent>
+
+          {/* ── AMC / Warranty / Others (from quotations, after the GRN is approved) ─────────────── */}
+          <TabsContent value="covers" className="mt-5">
+            <AmcWarrantyCovers
+              rows={covers}
+              loading={loadingCovers}
+              error={coversError}
+              onRefresh={() => setCoversKey((k) => k + 1)}
+            />
           </TabsContent>
         </Tabs>
       </div>

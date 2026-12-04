@@ -24,7 +24,7 @@ interface Params {
  */
 export const useSpecialAgreementOptions = ({ selectedCompany, selectedDivision, selectedBranch }: Params) => {
   const { options } = useMasterOptions([
-    "CompanyMaster", "DivisionMaster", "BranchMaster", "DeptMaster", "VendorMaster", "ProductMaster",
+    "CompanyMaster", "DivisionMaster", "BranchMaster", "DeptMaster", "ProductVendorMaster", "ProductMaster",
   ]);
 
   const divisionOptions = useMemo<OrgOption[]>(() => {
@@ -50,7 +50,7 @@ export const useSpecialAgreementOptions = ({ selectedCompany, selectedDivision, 
   return {
     companyOptions: (options?.CompanyMaster ?? []) as OrgOption[],
     divisionOptions, branchOptions, deptOptions,
-    vendorOptions: (options?.VendorMaster ?? []) as OrgOption[],
+    vendorOptions: (options?.ProductVendorMaster ?? []) as OrgOption[],
     productOptions: (options?.ProductMaster ?? []) as OrgOption[],
   };
 };

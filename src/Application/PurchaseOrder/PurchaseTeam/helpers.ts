@@ -1,4 +1,4 @@
-import type { PRItem, PRRecord, QuotationItem } from './types';
+import type { PRItem, PRRecord, Quotation, QuotationItem } from './types';
 
 // ── Date / Currency helpers ──────────────────────────────────────────────────
 
@@ -165,6 +165,31 @@ export function calcChargesTotal(charges?: {
   const freightGst = freight * ((Number(charges?.freight_gst_pct ?? 0) || 0) / 100);
   const otherGst = other * ((Number(charges?.other_charges_gst_pct ?? 0) || 0) / 100);
   return { freight, other, freightGst, otherGst, freightToPay, gst: freightGst + otherGst, total: freight + other + freightGst + otherGst };
+}
+
+/** PAID = the supplier bills the freight (it is in the total); TO PAY = the receiver pays the transporter. null = nothing known. */
+export type FreightKind = 'PAID' | 'TO_PAY';
+
+export function getFreightKind(q: { freight_type?: string | null; freight_charges?: number | string | null }): FreightKind | null {
+  if (isFreightToPay(q.freight_type)) return 'TO_PAY';
+  const type = String(q.freight_type ?? '').trim().toUpperCase();
+  return type === 'PAY' || (Number(q.freight_charges) || 0) > 0 ? 'PAID' : null;
+}
+
+/** Buyback (trade-in credit for the old asset) the supplier gives on a quotation; 0 when buyback is switched off. */
+export function getQuotationBuyback(q: { buyback_available?: boolean | number | string | null; buyback_value?: number | string | null }): number {
+  const flag = q.buyback_available;
+  const on = flag === undefined || flag === null || flag === true || flag === 1 || flag === '1' || /^(y|yes|true)$/i.test(String(flag));
+  return on ? Math.max(0, Number(q.buyback_value) || 0) : 0;
+}
+
+/**
+ * What the PO is payable for: items incl. GST + freight / other charges - buyback. This is the one calculation behind the
+ * Total on the Create PO dialog and the Grand Total of the PDF it e-mails, so the two can never disagree.
+ */
+export function getQuotationPayable(q: Quotation): number {
+  const payable = calcQuotationTotals(q.items).grandTotal + calcChargesTotal(q).total - getQuotationBuyback(q);
+  return Math.round(payable * 100) / 100;
 }
 
 /** Calculate quotation totals breakdown */

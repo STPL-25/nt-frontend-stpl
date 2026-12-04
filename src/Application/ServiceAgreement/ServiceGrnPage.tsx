@@ -17,6 +17,7 @@ import { usePermissions } from '@/globalState/hooks/usePermissions';
 import { getErrorMessage } from '@/lib/errors';
 import { getPendingServiceGrnPOs, getServiceGrns, createServiceGrn, approveServiceGrn } from '@/Services/Api';
 import { socket, SOCKET_JOIN_SERVICE_GRN, SOCKET_LEAVE_SERVICE_GRN, SOCKET_SERVICE_GRN_UPDATED } from '@/Services/Socket';
+import { AdvanceBadge } from '@/CustomComponent/ServiceComponents/ServiceParts';
 
 // Service GRN, filed by the department the Service PO belongs to (Fixed and Unfixed alike).
 //   1. a generated Service PO shows under "Waiting for GRN"
@@ -28,6 +29,7 @@ interface PendingPoRow {
   po_basic_sno: number; po_no: string; po_date?: string; dept_sno?: number; dept_name?: string;
   agreement_no: string; service_name: string; service_type_code: string;
   vendor_name?: string; net_cost?: number; invoice_count: number;
+  advance_type?: string | null; advance_amount?: number | null;
 }
 
 interface GrnRow {
@@ -37,6 +39,7 @@ interface GrnRow {
   current_approver_id?: string | null; entered_by: string; approved_by?: string | null; approved_at?: string | null;
   can_act: boolean; last_comment?: string | null; last_comment_by?: string | null;
   invoice_count: number; payable_count: number;
+  advance_type?: string | null; advance_amount?: number | null;
 }
 
 const dateOnly = (v?: string | null) => (v ? v.slice(0, 10) : '');
@@ -154,6 +157,7 @@ const DecisionDialog: React.FC<{ grn: GrnRow; action: 'approve' | 'reject'; onCl
         <DialogHeader>
           <DialogTitle>{reject ? 'Reject' : 'Approve'} {grn.grn_no}</DialogTitle>
           <DialogDescription>{grn.po_no} · {grn.service_name} · {grn.dept_name ?? '—'} · {money(grn.net_cost)}</DialogDescription>
+          <AdvanceBadge row={grn} />
         </DialogHeader>
         <CustomInputField
           field="comments" label={reject ? 'Reason' : 'Comments (optional)'} require={reject} type="textarea"
@@ -259,7 +263,7 @@ const ServiceGrnPage: React.FC = () => {
                     <TableRow>
                       <TableHead>GRN</TableHead><TableHead>Department</TableHead><TableHead>PO</TableHead>
                       <TableHead>Service</TableHead><TableHead>Supplier</TableHead>
-                      <TableHead className="text-right">Amount</TableHead><TableHead>Received</TableHead>
+                      <TableHead className="text-right">Amount</TableHead><TableHead>Advance</TableHead><TableHead>Received</TableHead>
                       <TableHead>Filed by</TableHead><TableHead className="w-48" />
                     </TableRow>
                   </TableHeader>
@@ -272,6 +276,7 @@ const ServiceGrnPage: React.FC = () => {
                         <TableCell>{g.service_name} <span className="text-xs text-muted-foreground">({typeLabel(g.service_type_code)})</span></TableCell>
                         <TableCell>{g.vendor_name ?? '—'}</TableCell>
                         <TableCell className="text-right">{money(g.net_cost)}</TableCell>
+                        <TableCell><AdvanceBadge row={g} /></TableCell>
                         <TableCell className="text-xs text-muted-foreground">{dateOnly(g.received_date)}</TableCell>
                         <TableCell className="text-xs">{g.entered_by}</TableCell>
                         <TableCell className="space-x-2 whitespace-nowrap">
@@ -302,13 +307,13 @@ const ServiceGrnPage: React.FC = () => {
                   <TableRow>
                     <TableHead>PO No</TableHead><TableHead>Department</TableHead><TableHead>Agreement</TableHead>
                     <TableHead>Service</TableHead><TableHead>Supplier</TableHead>
-                    <TableHead className="text-right">Amount</TableHead><TableHead>Supplier invoice</TableHead>
+                    <TableHead className="text-right">Amount</TableHead><TableHead>Advance</TableHead><TableHead>Supplier invoice</TableHead>
                     <TableHead className="w-32" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {loadingPending ? <LoadingRow cols={8} />
-                    : pending.length === 0 ? <EmptyRow cols={8} text="No Service POs waiting on a GRN" />
+                  {loadingPending ? <LoadingRow cols={9} />
+                    : pending.length === 0 ? <EmptyRow cols={9} text="No Service POs waiting on a GRN" />
                       : pending.map((po) => (
                         <TableRow key={po.po_basic_sno}>
                           <TableCell className="font-medium">{po.po_no}</TableCell>
@@ -317,6 +322,7 @@ const ServiceGrnPage: React.FC = () => {
                           <TableCell>{po.service_name}</TableCell>
                           <TableCell>{po.vendor_name ?? '—'}</TableCell>
                           <TableCell className="text-right">{money(po.net_cost)}</TableCell>
+                          <TableCell><AdvanceBadge row={po} /></TableCell>
                           <TableCell className="text-xs text-muted-foreground">{po.invoice_count > 0 ? 'Uploaded — held for GRN' : 'Not uploaded'}</TableCell>
                           <TableCell>
                             {canFile && <Button size="sm" variant="outline" onClick={() => setFilingPo(po)}>File GRN</Button>}
@@ -339,19 +345,20 @@ const ServiceGrnPage: React.FC = () => {
                 <TableHeader>
                   <TableRow>
                     <TableHead>GRN No</TableHead><TableHead>Department</TableHead><TableHead>PO No</TableHead>
-                    <TableHead>Service</TableHead><TableHead>Received</TableHead><TableHead>Status</TableHead>
+                    <TableHead>Service</TableHead><TableHead>Advance</TableHead><TableHead>Received</TableHead><TableHead>Status</TableHead>
                     <TableHead>Approver</TableHead><TableHead>Payment</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {loadingGrns ? <LoadingRow cols={8} />
-                    : grns.length === 0 ? <EmptyRow cols={8} text="No GRNs filed yet" />
+                  {loadingGrns ? <LoadingRow cols={9} />
+                    : grns.length === 0 ? <EmptyRow cols={9} text="No GRNs filed yet" />
                       : grns.map((g) => (
                         <TableRow key={g.grn_sno}>
                           <TableCell className="font-medium">{g.grn_no}</TableCell>
                           <TableCell>{g.dept_name ?? '—'}</TableCell>
                           <TableCell>{g.po_no}</TableCell>
                           <TableCell>{g.service_name} <span className="text-xs text-muted-foreground">({typeLabel(g.service_type_code)})</span></TableCell>
+                          <TableCell><AdvanceBadge row={g} /></TableCell>
                           <TableCell className="text-xs text-muted-foreground">{dateOnly(g.received_date)}</TableCell>
                           <TableCell>
                             <Pill className={STATUS_CLASS[g.status]}>{g.status}</Pill>

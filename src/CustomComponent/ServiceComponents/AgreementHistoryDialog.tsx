@@ -8,11 +8,11 @@ import { getAuthFileUrl } from '@/Services/authUrl';
 import useFetch from '@/hooks/useFetchHook';
 import { getServiceAgreementHistory } from '@/Services/Api';
 import {
-  Callout, Fact, FactGrid, StatusPill, SupplierSplitTable, TypeBadge,
+  AdvanceBadge, Callout, Fact, FactGrid, StatusPill, SupplierSplitTable, TypeBadge,
 } from '@/CustomComponent/ServiceComponents/ServiceParts';
 import {
   AGREEMENT_STATUS, CYCLE_STATUS, HISTORY_EVENT, VERSION_ACTION, VERSION_OUTCOME,
-  diffTerms, formatDate, formatINR, statusMeta, statutoryDueSummary,
+  diffTerms, formatDate, formatINR, hasAdvance, statusMeta, statutoryDueSummary,
   type AgreementTerms,
 } from '@/CustomComponent/ServiceComponents/serviceUtils';
 
@@ -40,7 +40,7 @@ interface HistoryCycle {
   net_cost?: number | null;
   status: string;
   entered_by?: string | null;
-  suppliers?: { vendor_sno: number; vendor_name?: string | null; share_pct: number; rate_amount: number; net_cost: number; po_no?: string | null }[] | null;
+  suppliers?: { vendor_sno: number; vendor_name?: string | null; share_pct: number; rate_amount: number; net_cost: number; po_no?: string | null; po_advance_type?: string | null; po_advance_amount?: number | null }[] | null;
 }
 
 interface HistoryData {
@@ -150,6 +150,7 @@ const VersionCard: React.FC<{
               {statutory && <Fact label="Paid">{statutoryDueSummary(t.statutory_due) || '—'}</Fact>}
               {statutory && t.statutory_due?.reference_no && <Fact label="Reference no.">{t.statutory_due.reference_no}</Fact>}
               {t.ceiling_amount != null && <Fact label="Ceiling per cycle">{formatINR(t.ceiling_amount)}</Fact>}
+              {!statutory && <Fact label="Advance"><AdvanceBadge row={t} showNone /></Fact>}
               {version.decided_at && <Fact label="Decided">{dateTime(version.decided_at)}</Fact>}
             </FactGrid>
 
@@ -247,6 +248,9 @@ const CyclesList: React.FC<{ cycles: HistoryCycle[]; versions: HistoryVersion[] 
                       {s.po_no ? <span className="inline-flex items-center gap-1 text-muted-foreground"><ReceiptText className="h-3 w-3" />{s.po_no}</span> : <span className="text-muted-foreground">PO not raised</span>}
                       <span className="font-semibold tabular-nums text-foreground">{formatINR(s.net_cost)}</span>
                     </span>
+                    {s.po_no && hasAdvance({ advance_type: s.po_advance_type, advance_amount: s.po_advance_amount }) && (
+                      <span className="basis-full"><AdvanceBadge row={{ advance_type: s.po_advance_type, advance_amount: s.po_advance_amount }} /></span>
+                    )}
                   </li>
                 ))}
               </ul>

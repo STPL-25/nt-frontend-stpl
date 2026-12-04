@@ -8,7 +8,7 @@ import SidebarDetailLayout from '@/LayoutComponent/SidebarDetailLayout';
 import { DetailEmptyState, DetailHero, Fact, FactGrid, Panel, StatusPill } from '@/CustomComponent/ServiceComponents/ServiceParts';
 
 import type { PORecord, GRNRecord, GRNFormState, GRNItemEntry, DebitNoteRecord, DebitNoteItemEntry, ExcessRequest, CreditNoteRecord } from './GRN/types';
-import { getPODisplayNo, formatDate, formatINR, getGRNStatus, normalisePORows, normaliseGRNRows, normaliseDebitNoteRows } from './GRN/helpers';
+import { getPODisplayNo, formatDate, formatINR, getGRNStatus, normalisePORows, normaliseGRNRows, normaliseDebitNoteRows, getMergedPOs } from './GRN/helpers';
 import {
   grnSvcGetPendingGateEntries,
   grnSvcGetGRNsByPO,
@@ -80,6 +80,11 @@ const POSummary: React.FC<{ po: PORecord }> = ({ po }) => {
           <Fact label="Vendor">{po.vendor_name ?? po.company_name ?? '—'}</Fact>
           <Fact label="Company">{po.com_name ?? '—'}</Fact>
           <Fact label="Gate received">{formatDate(po.gate_received_date)}</Fact>
+          {getMergedPOs(po).length > 0 && (
+            <Fact label="Merged POs (same invoice)" className="col-span-2 @xl:col-span-3">
+              {getMergedPOs(po).map(m => `${m.po_no ?? m.po_basic_sno}${m.receipt_status ? ` (${m.receipt_status})` : ''}`).join(', ')}
+            </Fact>
+          )}
           {po.delivery_address && <Fact label="Delivery address" className="col-span-2 @xl:col-span-3">{po.delivery_address}</Fact>}
         </FactGrid>
       </Panel>
@@ -488,9 +493,10 @@ console.log(selectedPO);
   const handleDecideExcess = async (req: ExcessRequest, action: 'ACCEPT' | 'REJECT', remarks: string) => {
     setExcessBusyId(req.excess_sno);
     try {
-      await axios.post(grnSvcDecideExcess, { excess_sno: req.excess_sno, action, remarks });
+      const res = await axios.post(grnSvcDecideExcess, { excess_sno: req.excess_sno, action, remarks });
+      const amendmentPo: string | undefined = res.data?.data?.amendment_po_no;
       toast.success(action === 'ACCEPT'
-        ? `${req.excess_qty} ${req.unit_name ?? ''} of ${req.prod_name} accepted into stock`
+        ? `${req.excess_qty} ${req.unit_name ?? ''} of ${req.prod_name} accepted into stock${amendmentPo ? ` — PO ${amendmentPo} raised for the excess qty` : ''}`
         : `${req.prod_name}: excess rejected — return it to the supplier`);
       setExcessToApprove(prev => prev.filter(r => r.excess_sno !== req.excess_sno));
       if (selectedPO?.po_basic_sno) fetchGRNs(selectedPO.po_basic_sno);

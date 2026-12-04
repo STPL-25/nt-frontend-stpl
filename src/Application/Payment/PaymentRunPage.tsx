@@ -223,7 +223,7 @@ const PaymentRunPage: React.FC = () => {
   ] as { value: ListFilter; label: string; count: number }[]).filter((o) => o.value === 'ALL' || o.count > 0 || o.value === listFilter);
   const q = search.trim().toLowerCase();
   const shown = ranked.filter((e) => inList(e) && (!q
-    || [e.vendor_name, e.payment_no, e.supp_code, e.po_nos, e.invoice_nos, e.supplier_invoice_nos, e.grn_nos, e.gate_entry_nos].some((v) => String(v ?? '').toLowerCase().includes(q))));
+    || [e.vendor_name, e.payment_no, e.supp_code, e.po_nos, e.agreement_no, e.invoice_nos, e.supplier_invoice_nos, e.grn_nos, e.gate_entry_nos].some((v) => String(v ?? '').toLowerCase().includes(q))));
   const today = localYmd(new Date());
   const month = monthSummary(toHistoryItems(batches, portalPaid), today);
   const lastRun = batches[0] ?? null;
@@ -368,7 +368,9 @@ const PaymentRunPage: React.FC = () => {
   // come in, so until its PO has a gate entry / GRN it says so instead of a bare dash.
   const receiptCell = (e: PaymentEntry, nos: string | null | undefined, date: string | null | undefined) => (
     <TableCell className="whitespace-nowrap text-xs" title={nos ?? ''}>
-      {!nos && !date && e.payment_type === 'ADVANCE' ? (
+      {!nos && !date && e.payment_type === 'ADVANCE' && e.agreement_no && !e.po_basic_sno ? (
+        <span className="text-muted-foreground" title="Advance on a Service Agreement - no goods receipt">—</span>
+      ) : !nos && !date && e.payment_type === 'ADVANCE' ? (
         <span className="text-muted-foreground" title="Advance on the PO - paid before the goods are received">Not received yet</span>
       ) : (
         <>{showDate(date)}<span className="block max-w-32 truncate text-muted-foreground">{nos ?? ''}</span></>
@@ -392,8 +394,17 @@ const PaymentRunPage: React.FC = () => {
           <div className="space-y-3 px-4 py-3 sm:px-6">
             {isAdvance ? (
               <Callout tone="info" icon={Info}>
-                Advance agreed on the quotation of PO <b>{e.po_nos ?? '—'}</b>{e.adv_stage_no && e.adv_stage_no > 1 ? ` (stage ${e.adv_stage_no})` : ''}. It fell due when the PO was approved.
-                Once paid it is held as the supplier's advance, and the Payment screen nets it off the PO's bills.
+                {e.agreement_no ? (
+                  <>
+                    Advance on Service Agreement <b>{e.agreement_no}</b>{e.remarks && /^Returnable/i.test(e.remarks) ? ' (returnable)' : e.remarks && /^Non-returnable/i.test(e.remarks) ? ' (non-returnable)' : ''}.
+                    It fell due when the agreement was approved. Once paid it is held as the supplier's advance, and the Payment screen can net it off the supplier's bills.
+                  </>
+                ) : (
+                  <>
+                    Advance agreed on the quotation of PO <b>{e.po_nos ?? '—'}</b>{e.adv_stage_no && e.adv_stage_no > 1 ? ` (stage ${e.adv_stage_no})` : ''}. It fell due when the PO was approved.
+                    Once paid it is held as the supplier's advance, and the Payment screen nets it off the PO's bills.
+                  </>
+                )}
               </Callout>
             ) : (
             <div className="overflow-x-auto rounded-lg border bg-card">
@@ -655,10 +666,10 @@ const PaymentRunPage: React.FC = () => {
                           <TableCell className="min-w-44 text-xs">
                             <span className="block font-semibold">
                               {e.vendor_name ?? '—'}
-                              {e.payment_type === 'ADVANCE' && <span className={cn('ml-1.5 inline-flex items-center rounded-md border px-1.5 py-px align-middle text-[10px] font-medium', TONE.violet)} title="Advance on an approved PO - not a bill">Advance</span>}
+                              {e.payment_type === 'ADVANCE' && <span className={cn('ml-1.5 inline-flex items-center rounded-md border px-1.5 py-px align-middle text-[10px] font-medium', TONE.violet)} title="Advance on an approved PO or Service Agreement - not a bill">Advance</span>}
                             </span>
                             <span className="block text-muted-foreground" title="Supplier invoice no.">
-                              {e.payment_type === 'ADVANCE' ? 'Advance' : `Invoice ${e.supplier_invoice_nos || 'no. not entered'}`}{e.po_nos ? ` · PO ${e.po_nos}` : ''}
+                              {e.payment_type === 'ADVANCE' ? 'Advance' : `Invoice ${e.supplier_invoice_nos || 'no. not entered'}`}{e.po_nos ? ` · PO ${e.po_nos}` : e.agreement_no ? ` · Agreement ${e.agreement_no}` : ''}
                             </span>
                             {notInFileReason(e) && <span className="mt-1 inline-block rounded border bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{notInFileReason(e)}</span>}
                             {e.bank_failure && (

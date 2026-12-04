@@ -16,7 +16,19 @@ export interface POItem {
   uom_name?: string;
   unit_price?: number;
   total_amount?: number;
+  /** The PO this line really belongs to — differs from the gate entry's PO when POs were merged under it. */
+  source_po_basic_sno?: number;
+  source_po_no?: string;
 }
+
+/** A PO merged under the gate entry's main PO (one supplier invoice covering several POs). */
+export interface MergedPO {
+  po_basic_sno: number;
+  po_no?: string;
+  receipt_status?: ReceiptStatus;
+}
+
+export type ReceiptStatus = 'Open' | 'Partially Received' | 'Received';
 
 export interface PORecord {
   po_basic_sno?: number;
@@ -55,6 +67,10 @@ export interface PORecord {
   gate_received_qty?: number;
   gate_received_date?: string;
   gate_entry_status?: string;
+  /** Open | Partially Received | Received — kept by the database after each GRN. */
+  receipt_status?: ReceiptStatus;
+  /** Child POs merged under this (main) PO; a JSON string until normalisePORows parses it. */
+  merged_pos?: MergedPO[] | string;
 }
 
 export interface WarehouseLocationOption {
@@ -89,6 +105,10 @@ export interface GRNItem {
   /** Qty above the PO held until the approver accepts/rejects it. */
   hold_qty?: number;
   excess_status?: 'Pending Approval' | 'Accepted' | 'Rejected' | null;
+  /** PO this line belongs to (differs from the GRN's PO for lines of merged POs). */
+  source_po_no?: string | null;
+  /** Amendment PO raised for this line's accepted excess qty. */
+  amendment_po_no?: string | null;
 }
 
 export interface GRNRecord {
@@ -227,6 +247,8 @@ export interface GRNItemEntry {
   /** Quantity printed on the supplier's invoice ('' until keyed in) and its UOM. */
   invoice_qty: number | '';
   invoice_uom: string;
+  /** PO this line belongs to when POs were merged under the gate entry. */
+  source_po_no?: string;
 }
 
 // ── Excess-over-PO approval + Credit Note ─────────────────────────────────────
@@ -247,6 +269,8 @@ export interface ExcessRequest {
   invoice_qty?: number | null;
   invoice_uom?: string | null;
   status: 'Pending' | 'Accepted' | 'Rejected';
+  /** PO raised for the accepted excess qty. */
+  amendment_po_no?: string | null;
   reissue_status?: string | null;
   approver_ecno: string;
   approver_name?: string;

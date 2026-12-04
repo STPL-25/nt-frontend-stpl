@@ -5,6 +5,7 @@ import {  Building, MapPin, FileCheck, IndianRupee, Package, FolderOpen,
 import { useMasterOptions } from "@/hooks/ReUsableHook/useMasterOptions";
 import usePost from "@/hooks/usePostHook";
 import { apiGetSignEmployee } from "@/Services/Api";
+import { searchHsn } from "@/utils/hsnSearch";
 import type { FieldType, OptionType } from "./fieldType/fieldType";
 
 export type { FieldType, OptionType };
@@ -43,6 +44,8 @@ const masterItems: MasterItemType[] = [
   { icon: <FolderOpen className="w-5 h-5" />, name: "Product Sub Category", category: "inventory", color: "bg-amber-500", id: "ProductSubCategoryMaster" },
   { icon: <Boxes className="w-5 h-5" />, name: "Stock Type", category: "inventory", color: "bg-purple-600", id: "StockTypeMaster" },
   { icon: <Package className="w-5 h-5" />, name: "Product", category: "inventory", color: "bg-indigo-500", id: "ProductMaster" },
+  // Goods HSN codes + GST rate (sql/168); the Product form searches it to fill in a product's HSN code.
+  { icon: <Receipt className="w-5 h-5" />, name: "HSN Master", category: "inventory", color: "bg-indigo-600", id: "HsnMaster" },
    { icon: <Hash className="w-5 h-5" />, name: "UOM", category: "inventory", color: "bg-green-600", id: "UomMaster" },
   { icon: <Hash className="w-5 h-5" />, name: "UOM Class", category: "inventory", color: "bg-green-700", id: "UomClassMaster" },
   { icon: <Truck className="w-5 h-5" />, name: "Transporter Master", category: "logistics", color: "bg-red-600", id: "TransportMaster" },
@@ -169,6 +172,9 @@ const useBranchMasterFields = (formData?: any): FieldType[] => {
       { field: "div_name", label: "Division Name", require: true, view: true, type: "select", options: filteredDivDetails || [], input: false },
       { field: "brn_name", label: "Branch Name", require: true, view: true, type: "text", input: true },
       { field: "brn_prefix", label: "Branch Prefix", require: true, view: true, type: "text", input: true },
+      // Contact printed in the "Billing and Delivery Address" box of the Purchase Order PDF (sql/170); both optional.
+      { field: "brn_mobile", label: "Phone", require: false, view: true, type: "text", input: true, placeholder: "+91 422 234 5678" },
+      { field: "brn_email", label: "Email", require: false, view: true, type: "email", input: true, placeholder: "store@example.com" },
       { field: "add_door_no", label: "Door No", require: false, view: true, type: "text", input: true },
       { field: "add_street", label: "Street", require: false, view: true, type: "text", input: true },
       { field: "add_city", label: "City", require: true, view: true, type: "text", input: true },
@@ -469,10 +475,10 @@ const useProductSubCatagoryMaster = (): FieldType[] => {
       { field: "subcat_description", label: "Sub Category Description", require: false, view: true, type: "text", input: true },
       { field: "subcat_notes", label: "Sub Category Notes", require: false, view: true, type: "text", input: true },
       // Options come from the Stock Type master (sql/136). Built-ins: Regular =
-      // day-to-day stock drawn via Store Requisition; Non-Regular = one-off/
+      // day-to-day stock drawn via Store Requisition; Asset = one-off/
       // specific-need items that skip requisition and go straight to Store
       // Issue once GRN receives them; Perishable = same auto-issue-off-GRN
-      // fast path as Non-Regular, plus a shelf-life (below) that flags
+      // fast path as Asset, plus a shelf-life (below) that flags
       // unconsumed stock as Expiry Stock on the Inventory page. A type added in
       // the master behaves like Regular. Defaults to Regular server-side.
       {
@@ -582,7 +588,11 @@ const useProductFieldsMaster = (): FieldType[] => {
 
       { field: "prod_code", label: "Product Code", require: false, view: true, type: "text", input: false },
       { field: "prod_name", label: "Product Name", require: true, view: true, type: "text", input: true },
-      { field: "hsn_code", label: "HSN Code", require: false, view: true, type: "text", input: true },
+      // Picked from the HSN master (Masters > HSN Master): type a word of the description, or the start of the code, and choose the
+      // row. The saved value is the code; hsn_label (returned with the product) is what the box shows for it when editing.
+      { field: "hsn_code", label: "HSN Code", require: false, view: true, type: "search-select", input: true,
+        remoteSearch: searchHsn, labelField: "hsn_label" },
+      { field: "hsn_gst_rate", label: "HSN GST %", require: false, view: true, type: "number", input: false },
       { field: "uom_sno", label: "Unit of Measurement", require: true, view: false, type: "select", options: options?.UomMaster, input: true },
       { field: "uom_name", label: "Unit of Measurement", require: true, view: true, type: "select", options: options?.UomMaster, input: false },
       {
@@ -622,6 +632,28 @@ const useProductFieldsMaster = (): FieldType[] => {
   );
 };
 
+
+/**
+ * HSN master: the goods HSN codes (2-digit chapters down to 8-digit tariff items) and their GST rate, loaded from the
+ * "HSN Code List with GST Rates" PDF (sql/168 + sql/seed_hsn_master.mjs). The Product form picks from it.
+ * "Rate Basis" says where a rate came from ("Notified" = listed in the notification; "From heading" etc. = inherited from the
+ * parent code; "Manual" = typed here). A blank rate means a chapter, or an item outside GST (alcohol); 0 means exempt.
+ */
+const useHsnFieldsMaster = (): FieldType[] => {
+  return useMemo<FieldType[]>(
+    () => [
+      { field: "hsn_sno", label: "S.No", require: false, view: false, type: "text", input: false },
+      { field: "hsn_code", label: "HSN Code (2 to 8 digits)", require: true, view: true, type: "text", input: true },
+      { field: "hsn_level", label: "Digits", require: false, view: true, type: "number", input: false },
+      { field: "gst_rate", label: "GST Rate % (0 = exempt)", require: false, view: true, type: "number", input: true },
+      { field: "rate_basis", label: "Rate Basis", require: false, view: true, type: "text", input: false },
+      // Last on purpose: cells don't wrap, so a long description would push the columns after it off-screen.
+      { field: "hsn_description", label: "Description", require: true, view: true, type: "textarea", input: true, truncate: true, fullWidth: true },
+      { field: "is_active", label: "Active Status", require: false, view: false, type: "text", input: false },
+    ],
+    []
+  );
+};
 
 const useServiceTypeFieldsMaster = (formData?: any): FieldType[] => {
   return useMemo<FieldType[]>(
@@ -857,6 +889,7 @@ export {
   useBankFileFormatColumnFieldsMaster,
   useAccountHeadFieldsMaster,
   useStockTypeFieldsMaster,
+  useHsnFieldsMaster,
   useCompanyMasterFields,
   useDivisionMasterFields,
   useBranchMasterFields,

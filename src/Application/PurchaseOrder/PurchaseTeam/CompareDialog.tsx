@@ -17,6 +17,17 @@ import { formatDate, formatINR, getPRItems, getQuotationTotal } from './helpers'
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
+/**
+ * Does a quotation line belong to this requisition line? Matched by the requisition line id when both sides have
+ * it (a service line has no prod_sno, so two service lines would otherwise look identical), else by product id,
+ * else by name.
+ */
+function sameRequisitionLine(quotationLine: any, prItem: any): boolean {
+  if (quotationLine.pr_item_sno != null && prItem.pr_item_sno != null) return quotationLine.pr_item_sno === prItem.pr_item_sno;
+  if (quotationLine.prod_sno != null && quotationLine.prod_sno === prItem.prod_sno) return true;
+  return !!quotationLine.prod_name && quotationLine.prod_name === prItem.prod_name;
+}
+
 function resolveFileUrl(path: string): string {
   if (!path) return '';
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
@@ -459,11 +470,9 @@ const CompareDialog: React.FC<CompareDialogProps> = ({
                       </TableCell>
                       {quotations.map(q => {
                         const isSel = q.is_selected === 'Y';
-                        const matchItem = q.items.find(it =>
-                          it.prod_sno === prItem.prod_sno || it.prod_name === prItem.prod_name
-                        );
+                        const matchItem = q.items.find(it => sameRequisitionLine(it, prItem));
                         const prices = quotations.map(qq => {
-                          const m = qq.items.find(it => it.prod_sno === prItem.prod_sno || it.prod_name === prItem.prod_name);
+                          const m = qq.items.find(it => sameRequisitionLine(it, prItem));
                           return m?.unit_price ?? Infinity;
                         });
                         const isLowest = matchItem && matchItem.unit_price === Math.min(...prices);

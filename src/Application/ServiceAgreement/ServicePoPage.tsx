@@ -10,15 +10,15 @@ import {
 } from '@/components/ui/dialog';
 import {
   FileText, Repeat, Wallet, Loader2, RefreshCw, ReceiptText, PencilLine, Hourglass, BadgeCheck,
-  XCircle, SearchX, ClipboardList, Calculator, Percent, AlertCircle, Landmark, Users, Upload,
+  XCircle, SearchX, ClipboardList, Calculator, Percent, AlertCircle, Users, Upload,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { EmptyState, PageHeader } from '@/CustomComponent/PageComponents';
 import {
-  AmountBreakdown, Callout, Panel, SearchInput, StatusPill, SupplierSplitTable, SupplierSummary,
+  AdvanceBadge, AmountBreakdown, Callout, Panel, SearchInput, StatusPill, SupplierSplitTable, SupplierSummary,
 } from '@/CustomComponent/ServiceComponents/ServiceParts';
 import {
-  CYCLE_STATUS, TONE, formatDate, formatINR, previewSupplierSplit, statusMeta,
+  CYCLE_STATUS, TONE, formatDate, formatINR, hasAdvance, previewAdvanceShares, previewSupplierSplit, statusMeta,
   type AgreementType,
 } from '@/CustomComponent/ServiceComponents/serviceUtils';
 import { CustomInputField } from '@/CustomComponent/InputComponents/CustomInputField';
@@ -49,6 +49,8 @@ interface CycleInvoice {
 interface CycleSupplier {
   vendor_sno: number; vendor_name?: string | null; share_pct: number; rate_amount: number; net_cost: number;
   po_basic_sno?: number | null; po_no?: string | null; invoices?: CycleInvoice[];
+  /** the advance this supplier's PO carries (sql/177) */
+  po_advance_type?: string | null; po_advance_amount?: number | null;
 }
 
 interface CycleRow {
@@ -64,6 +66,8 @@ interface CycleRow {
   billing_period_start: string;
   qty?: number; rate_amount?: number; discount_pct?: number; gst_pct?: number; net_cost?: number;
   ceiling_amount?: number;
+  /** The agreement's advance (sql/177); each raised PO carries its own copy in `vendors[].po_advance_*`. */
+  advance_type?: string | null; advance_amount?: number | null;
   status: CycleStatus;
   po_basic_sno?: number; po_no?: string; po_date?: string;
   /** Supplier invoices uploaded against this cycle's PO(s). */
@@ -83,6 +87,33 @@ type PoTab = 'fixed' | 'variable';
 const TAB_FOR_TYPE: Record<AgreementType, PoTab> = { FIXED_RECURRING: 'fixed', VARIABLE_RECURRING: 'variable' };
 
 /** Suppliers to show for a cycle: its real split once it exists, else the agreement's configured suppliers. */
+
+/** The advance of a cycle: the copy each raised PO carries, or - before any PO exists - the agreement's advance the PO will carry. */
+function CycleAdvance({ c, className }: { c: CycleRow; className?: string }) {
+  const onPos = (c.vendors ?? [])
+    .filter((v) => v.po_no && hasAdvance({ advance_type: v.po_advance_type, advance_amount: v.po_advance_amount }));
+  if (onPos.length > 0) {
+    return (
+      <div className={cn('space-y-1', className)}>
+        {onPos.map((v) => (
+          <div key={v.po_basic_sno ?? v.vendor_sno} className="flex flex-wrap items-center gap-1.5">
+            <AdvanceBadge row={{ advance_type: v.po_advance_type, advance_amount: v.po_advance_amount }} />
+            {onPos.length > 1 && <span className="text-[11px] text-muted-foreground">{v.po_no}</span>}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  // a PO raised before the advance existed (or on an agreement without one) carries none
+  if (c.status === 'GENERATED' || c.status === 'REJECTED' || !hasAdvance(c)) return <span className="text-xs text-muted-foreground">—</span>;
+  return (
+    <div className={cn('space-y-0.5', className)}>
+      <AdvanceBadge row={c} />
+      <span className="block text-[11px] text-muted-foreground">goes on the PO</span>
+    </div>
+  );
+}
+
 const cycleSuppliers = (c: CycleRow) =>
   c.vendors?.length
     ? c.vendors.map((v) => ({ vendor_name: v.vendor_name, share_amount: v.net_cost }))
@@ -127,6 +158,11 @@ const EntryDialog: React.FC<{ cycle: CycleRow; onClose: () => void; onSaved: () 
       ? previewSupplierSplit(agreementSuppliers, { rate: Number(rate) || 0, qty: cycle.qty ?? 1, discountPct: Number(discount) || 0, gstPct: Number(gst) || 0 })
       : []),
     [agreementSuppliers, rate, discount, gst, cycle.qty],
+  );
+  // the agreement's advance, as each supplier's PO will carry it (same apportioning as the backend)
+  const advanceShares = useMemo(
+    () => previewAdvanceShares(Number(cycle.advance_amount) || 0, splitPreview.map((s) => s.share_pct)),
+    [cycle.advance_amount, splitPreview],
   );
 
   const handleSubmit = async () => {
@@ -175,6 +211,7 @@ const EntryDialog: React.FC<{ cycle: CycleRow; onClose: () => void; onSaved: () 
             {cycle.ceiling_amount != null && (
               <span className={cn('rounded-md border px-2 py-0.5 font-medium', TONE.violet)}>Ceiling {formatINR(cycle.ceiling_amount)}</span>
             )}
+            <AdvanceBadge row={cycle} />
           </div>
         </DialogHeader>
 
@@ -204,7 +241,10 @@ const EntryDialog: React.FC<{ cycle: CycleRow; onClose: () => void; onSaved: () 
                 amountLabel="Net amount"
                 suppliers={splitPreview.map((s) => ({
                   vendor_name: s.vendor_name, amount: s.net, pct: s.share_pct,
-                  extra: Number(rate) > 0 ? `Rate ${formatINR(s.unit_rate)} × ${cycle.qty ?? 1}` : undefined,
+                  extra: [
+                    Number(rate) > 0 ? `Rate ${formatINR(s.unit_rate)} × ${cycle.qty ?? 1}` : null,
+                    hasAdvance(cycle) ? `Advance ${formatINR(advanceShares[splitPreview.indexOf(s)])}` : null,
+                  ].filter(Boolean).join(' · ') || undefined,
                 }))}
               />
             </Panel>
@@ -348,6 +388,7 @@ const ServicePoPage: React.FC = () => {
                 <TableHead>Service / Supplier</TableHead>
                 <TableHead>PO generation</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
+                <TableHead>Advance</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>PO No</TableHead>
                 <TableHead>Supplier invoice</TableHead>
@@ -369,6 +410,7 @@ const ServicePoPage: React.FC = () => {
                     <TableCell className="text-right font-medium tabular-nums">
                       {c.net_cost != null ? formatINR(c.net_cost) : <span className="text-xs font-normal text-muted-foreground">{awaitingEntry ? 'Awaiting entry' : '—'}</span>}
                     </TableCell>
+                    <TableCell><CycleAdvance c={c} /></TableCell>
                     <TableCell><StatusPill tone={status.tone}>{status.label}</StatusPill></TableCell>
                     <TableCell className="text-xs">
                       {cyclePoNumbers(c).length === 0 ? '—' : (
@@ -416,6 +458,12 @@ const ServicePoPage: React.FC = () => {
                     <dt className="text-muted-foreground">PO generation</dt>
                     <dd className="mt-0.5 text-sm font-medium">{formatDate(c.billing_period_start)}</dd>
                   </div>
+                  {(hasAdvance(c) || (c.vendors ?? []).some((v) => hasAdvance({ advance_type: v.po_advance_type, advance_amount: v.po_advance_amount }))) && (
+                    <div className="col-span-2">
+                      <dt className="text-muted-foreground">Advance</dt>
+                      <dd className="mt-0.5"><CycleAdvance c={c} /></dd>
+                    </div>
+                  )}
                   {cyclePoNumbers(c).length > 0 && (
                     <div className="col-span-2">
                       <dt className="text-muted-foreground">PO No{cyclePoNumbers(c).length > 1 ? 's' : ''}</dt>

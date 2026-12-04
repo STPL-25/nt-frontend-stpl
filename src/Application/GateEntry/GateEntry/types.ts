@@ -35,6 +35,8 @@ export interface GateEntryRecord {
   status?: GateStatus;
   created_by_name?: string;
   created_at?: string;
+  /** Child POs merged under this entry's PO (one supplier invoice covering several POs), comma-separated. */
+  merged_po_nos?: string;
 }
 
 export interface GateEntryFormState {

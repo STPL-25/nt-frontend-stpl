@@ -1,4 +1,4 @@
-import type { PORecord, POItem, GRNItemEntry, GRNItem, DebitNoteItemEntry } from './types';
+import type { PORecord, POItem, GRNItemEntry, GRNItem, DebitNoteItemEntry, MergedPO } from './types';
 
 export const today = () => new Date().toISOString().slice(0, 10);
 
@@ -35,10 +35,27 @@ export const getPOItems = (po: PORecord): POItem[] => {
   return [];
 };
 
+/** POs merged under this (main) PO — the proc returns them as a JSON string. */
+export const getMergedPOs = (po: PORecord): MergedPO[] => {
+  const m = po?.merged_pos;
+  if (Array.isArray(m)) return m;
+  if (typeof m === 'string') {
+    try { const p = JSON.parse(m); return Array.isArray(p) ? p : []; } catch { /* ignore */ }
+  }
+  return [];
+};
+
 export const normalisePORows = (rows: any[]): PORecord[] => {
   if (!Array.isArray(rows)) return [];
   return rows.map(row => ({
     ...row,
+    merged_pos: (() => {
+      if (Array.isArray(row.merged_pos)) return row.merged_pos;
+      if (typeof row.merged_pos === 'string') {
+        try { return JSON.parse(row.merged_pos); } catch { return []; }
+      }
+      return [];
+    })(),
     items: (() => {
       if (Array.isArray(row.items)) return row.items;
       if (Array.isArray(row.po_item_details)) return row.po_item_details;
@@ -90,6 +107,7 @@ export const buildGRNItems = (po: PORecord): GRNItemEntry[] => {
       warehouse_location_sno: undefined,
       invoice_qty: '',
       invoice_uom: item.unit_name ?? item.uom_name ?? '',
+      source_po_no: item.source_po_no,
     };
   });
 };

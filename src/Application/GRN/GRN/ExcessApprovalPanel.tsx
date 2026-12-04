@@ -45,7 +45,7 @@ const ExcessApprovalPanel: React.FC<Props> = ({ requests, busyId, onDecide }) =>
             <p className="text-xs text-muted-foreground">
               PO still allowed {r.po_pending_qty ?? 0} {r.unit_name} · received {r.received_qty} {r.unit_name}
               {r.invoice_qty != null && <> · invoice {r.invoice_qty} {r.invoice_uom}</>}.
-              Accept to add the excess to stock; reject to return it to the supplier.
+              Accept to add the excess to stock and raise a PO for the excess qty; reject to return it to the supplier.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Input

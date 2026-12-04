@@ -183,7 +183,7 @@ const RaiseRequestSheet: React.FC<Props> = ({ intent, assets, suppliers, isStore
                 <Input className="h-10 pl-9" autoFocus placeholder="Search product, issue no or department" value={search} onChange={e => setSearch(e.target.value)} aria-label="Search items" />
               </div>
               {choices.length === 0 ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">No issued item matches. Only Non-Regular items in use can be returned or serviced.</p>
+                <p className="py-10 text-center text-sm text-muted-foreground">No issued item matches. Only Asset items in use can be returned or serviced.</p>
               ) : (
                 <ul role="radiogroup" aria-label="Item" className="space-y-2">
                   {choices.map(a => {

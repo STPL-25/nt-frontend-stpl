@@ -4,13 +4,9 @@ import { autoTable } from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import axios from 'axios';
 import { purchaseTeamGetVendorBankDetails } from '@/Services/Api';
+import { amountInWords } from '@/utils/amountInWords';
 
 type AnyRecord = Record<string, unknown>;
-
-type DetailRow = {
-  label: string;
-  value: string;
-};
 
 const PAGE_WIDTH = 210;
 const PAGE_HEIGHT = 297;
@@ -21,6 +17,8 @@ const ACCENT: [number, number, number] = [16, 118, 110];
 const MUTED: [number, number, number] = [107, 114, 128];
 const BORDER: [number, number, number] = [209, 213, 219];
 const LIGHT_BG: [number, number, number] = [248, 250, 252];
+const INK: [number, number, number] = [17, 24, 39];
+const AMBER: [number, number, number] = [180, 83, 9];
 
 function parseJSON<T>(raw: unknown, fallback: T): T {
   if (raw == null || raw === '') return fallback;
@@ -217,34 +215,60 @@ function formatQuantity(value: unknown): string {
   return toNumber(value).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 }
 
+// ── Line maths ───────────────────────────────────────────────────────────────
+// Every figure on the PO is derived from qty, unit price, discount % and GST % — never read back from the stored
+// po_item_details.total_cost / net_cost. Those columns do not mean the same thing on every PO path: on a PO raised by
+// final quotation approval total_cost already INCLUDES GST and net_cost is only the GST amount, so treating total_cost
+// as ex-GST and adding GST on top taxed the order twice. Each amount is rounded to paise so the printed lines add up
+// exactly to the printed totals.
+const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
+
 function itemUnitPrice(item: AnyRecord): number {
   return toNumber(item.agreed_unit_price ?? item.unit_price);
 }
 
+/** Qty x unit price, before discount and GST. */
 function itemBase(item: AnyRecord): number {
-  return toNumber(item.qty) * itemUnitPrice(item);
+  return round2(toNumber(item.qty ?? item.quantity) * itemUnitPrice(item));
 }
 
 function itemDiscount(item: AnyRecord): number {
-  return itemBase(item) * (toNumber(item.discount_pct) / 100);
+  return round2(itemBase(item) * (toNumber(item.discount_pct) / 100));
 }
 
-function calculatedTotalCost(item: AnyRecord): number {
-  return itemBase(item) - itemDiscount(item);
+/** Value after discount, before GST — the amount this line's GST is charged on. */
+function itemTaxable(item: AnyRecord): number {
+  return round2(itemBase(item) - itemDiscount(item));
 }
 
-function itemTotalCost(item: AnyRecord): number {
-  return item.total_cost != null
-    ? toNumber(item.total_cost)
-    : calculatedTotalCost(item);
+/** GST on this one line. */
+function itemGst(item: AnyRecord): number {
+  return round2(itemTaxable(item) * (toNumber(item.tax_pct) / 100));
 }
 
-function itemNetCost(item: AnyRecord): number {
-  return itemTotalCost(item) * (1 + (toNumber(item.tax_pct) / 100));
+/** Line total including its own GST. */
+function itemLineTotal(item: AnyRecord): number {
+  return round2(itemTaxable(item) + itemGst(item));
 }
 
-function itemTaxValue(item: AnyRecord): number {
-  return Math.max(0, itemNetCost(item) - itemTotalCost(item));
+/** Line total including GST, for callers outside this file (e.g. the PO e-mail body). */
+export function poItemLineTotal(item: AnyRecord): number {
+  return itemLineTotal(item);
+}
+
+/**
+ * Item totals of a PO. `gst` is the sum of each line's own GST (calculated on that line's taxable value) —
+ * not GST worked out again on a total that already carries it.
+ */
+export function calcPoItemTotals(items: AnyRecord[]) {
+  const net = round2(items.reduce((sum, item) => sum + itemBase(item), 0));
+  const discount = round2(items.reduce((sum, item) => sum + itemDiscount(item), 0));
+  const gst = round2(items.reduce((sum, item) => sum + itemGst(item), 0));
+  return { net, discount, gst, total: round2(net - discount + gst) };
+}
+
+function isTruthyFlag(value: unknown): boolean {
+  return value === true || value === 1 || /^(y|yes|true|1)$/i.test(String(value ?? '').trim());
 }
 
 function cleanFileName(value: string): string {
@@ -252,75 +276,195 @@ function cleanFileName(value: string): string {
   return cleaned || 'Purchase-Order';
 }
 
-const DETAIL_HEADER_HEIGHT = 8.5;
-const DETAIL_LABEL_WIDTH = 24;
+// ── Billing / vendor blocks ──────────────────────────────────────────────────
+// Plain address blocks on a soft tint: no borders, no line under each row, no label column on the left. A block is a title,
+// a bold name, the address, then one short line per detail ("GST No. ...", "Ph ...", "Email ..."). A detail with no value is
+// left out rather than printed as "-".
+type PartyLine = { tag?: string; value: string };
+type PartyBlock = { title: string; name: string; address: string; lines: PartyLine[] };
 
-function detailRowHeight(doc: jsPDF, row: DetailRow, valueWidth: number): number {
-  const lines = doc.splitTextToSize(row.value || '-', valueWidth) as string[];
-  return Math.max(7, lines.length * 3.5 + 3.2);
-}
+const PARTY_PAD_X = 4.4;
+const PARTY_PAD_TOP = 3.6;
+const PARTY_PAD_BOTTOM = 3.4;
 
-function detailBoxHeight(doc: jsPDF, rows: DetailRow[], boxWidth: number): number {
-  const valueWidth = boxWidth - DETAIL_LABEL_WIDTH - 8;
-  const contentHeight = rows.reduce(
-    (height, row) => height + detailRowHeight(doc, row, valueWidth),
-    0,
-  );
-  return Math.max(32, DETAIL_HEADER_HEIGHT + 3 + contentHeight + 2);
-}
-
-function drawDetailBox(
-  doc: jsPDF,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  title: string,
-  rows: DetailRow[],
-): void {
-  doc.setFillColor(255, 255, 255);
-  doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.25);
-  doc.roundedRect(x, y, width, height, 2, 2, 'FD');
-
-  // Solid header band; a plain rect squares off the band's bottom corners.
-  doc.setFillColor(...NAVY);
-  doc.roundedRect(x, y, width, DETAIL_HEADER_HEIGHT, 2, 2, 'F');
-  doc.rect(x, y + DETAIL_HEADER_HEIGHT - 2, width, 2, 'F');
-
-  doc.setFillColor(...ACCENT);
-  doc.rect(x + 3.5, y + 3, 2.4, 2.4, 'F');
-
+function layoutParty(doc: jsPDF, block: PartyBlock, width: number) {
+  const textWidth = width - PARTY_PAD_X * 2;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.8);
-  doc.setTextColor(255, 255, 255);
-  doc.text(title.toUpperCase(), x + 7.8, y + 5.6, { charSpace: 0.4 });
+  doc.setFontSize(9);
+  const nameLines = doc.splitTextToSize(block.name || '-', textWidth) as string[];
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  const addressLines = block.address ? doc.splitTextToSize(block.address, textWidth) as string[] : [];
 
-  const valueWidth = width - DETAIL_LABEL_WIDTH - 8;
-  let rowY = y + DETAIL_HEADER_HEIGHT + 3;
-  rows.forEach((row, index) => {
-    const lines = doc.splitTextToSize(row.value || '-', valueWidth) as string[];
-    const rowHeight = detailRowHeight(doc, row, valueWidth);
-    const baseline = rowY + 4;
+  doc.setFontSize(6.8);
+  const fields = block.lines.filter((line) => line.value.trim() !== '').map((line) => {
+    const tagWidth = line.tag ? doc.getTextWidth(line.tag) + 1.4 : 0;
+    doc.setFontSize(7.5);
+    const valueLines = doc.splitTextToSize(line.value, textWidth - tagWidth) as string[];
+    doc.setFontSize(6.8);
+    return { ...line, tagWidth, valueLines };
+  });
+
+  const height = PARTY_PAD_TOP + 2.4 + 2.6
+    + nameLines.length * 3.9 + 0.8
+    + addressLines.length * 3.5
+    + fields.reduce((sum, field) => sum + 1.3 + field.valueLines.length * 3, 0)
+    + PARTY_PAD_BOTTOM;
+
+  const draw = (x: number, y: number, blockHeight: number) => {
+    doc.setFillColor(...LIGHT_BG);
+    doc.roundedRect(x, y, width, blockHeight, 2, 2, 'F');
+
+    let cursor = y + PARTY_PAD_TOP;
+    doc.setFillColor(...ACCENT);
+    doc.rect(x + PARTY_PAD_X, cursor, 2.4, 2.4, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(...NAVY);
+    doc.text(block.title.toUpperCase(), x + PARTY_PAD_X + 4.4, cursor + 2.1, { charSpace: 0.4 });
+    cursor += 2.4 + 2.6;
+
+    doc.setFontSize(9);
+    doc.setTextColor(...INK);
+    nameLines.forEach((line, index) => doc.text(line, x + PARTY_PAD_X, cursor + 2.7 + index * 3.9));
+    cursor += nameLines.length * 3.9 + 0.8;
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.6);
-    doc.setTextColor(...MUTED);
-    doc.text(row.label.toUpperCase(), x + 4, baseline, { charSpace: 0.2 });
+    doc.setFontSize(7.6);
+    doc.setTextColor(55, 65, 81);
+    addressLines.forEach((line, index) => doc.text(line, x + PARTY_PAD_X, cursor + 2.3 + index * 3.5));
+    cursor += addressLines.length * 3.5;
 
+    fields.forEach((field) => {
+      cursor += 1.3;
+      if (field.tag) {
+        doc.setFontSize(6.8);
+        doc.setTextColor(...MUTED);
+        doc.text(field.tag, x + PARTY_PAD_X, cursor + 2.3);
+      }
+      doc.setFontSize(7.5);
+      doc.setTextColor(...INK);
+      field.valueLines.forEach((line, index) => doc.text(line, x + PARTY_PAD_X + field.tagWidth, cursor + 2.3 + index * 3));
+      cursor += field.valueLines.length * 3;
+    });
+  };
+
+  return { height, draw };
+}
+
+// ── Order terms strip: payment type / freight / required by ──────────────────
+type FreightKind = 'PAID' | 'TO_PAY';
+type StripCell = {
+  weight: number;
+  label: string;
+  value?: string;                       // bold text
+  tag?: { text: string; color: [number, number, number] };
+  note?: string;                        // small text next to the tag
+  sub?: string;                         // small grey line underneath
+};
+
+const STRIP_PAD_X = 3.6;
+const STRIP_PAD_Y = 2.2;
+
+function layoutStrip(doc: jsPDF, cells: StripCell[], width: number) {
+  const totalWeight = cells.reduce((sum, cell) => sum + cell.weight, 0);
+  const placed = cells.map((cell) => {
+    const cellWidth = (width * cell.weight) / totalWeight;
+    const textWidth = cellWidth - STRIP_PAD_X * 2;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(17, 24, 39);
-    doc.text(lines, x + 4 + DETAIL_LABEL_WIDTH, baseline);
-
-    if (index < rows.length - 1) {
-      doc.setDrawColor(238, 240, 243);
-      doc.setLineWidth(0.15);
-      doc.line(x + 4, rowY + rowHeight - 1, x + width - 4, rowY + rowHeight - 1);
-    }
-    rowY += rowHeight;
+    doc.setFontSize(8.4);
+    const valueLines = cell.value ? doc.splitTextToSize(cell.value, textWidth) as string[] : [];
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.3);
+    const subLines = cell.sub ? doc.splitTextToSize(cell.sub, textWidth) as string[] : [];
+    const valueHeight = cell.tag ? 3.6 : Math.max(1, valueLines.length) * 3.4;
+    return { cell, cellWidth, valueLines, subLines, valueHeight, height: STRIP_PAD_Y + 2.2 + 0.8 + valueHeight + 0.6 + subLines.length * 2.5 + STRIP_PAD_Y };
   });
+  const height = Math.max(...placed.map((p) => p.height));
+
+  const draw = (x: number, y: number) => {
+    doc.setFillColor(...LIGHT_BG);
+    doc.setDrawColor(...BORDER);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(x, y, width, height, 2, 2, 'FD');
+
+    let cellX = x;
+    placed.forEach(({ cell, cellWidth, valueLines, subLines }, index) => {
+      if (index > 0) {
+        doc.setDrawColor(229, 231, 235);
+        doc.setLineWidth(0.15);
+        doc.line(cellX, y + 0.8, cellX, y + height - 0.8);
+      }
+      const left = cellX + STRIP_PAD_X;
+      let cursor = y + STRIP_PAD_Y;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.2);
+      doc.setTextColor(...MUTED);
+      doc.text(cell.label.toUpperCase(), left, cursor + 1.8, { charSpace: 0.25 });
+      cursor += 2.2 + 0.8;
+
+      if (cell.tag) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7);
+        // + the letter-spacing (0.3 mm per character) that getTextWidth does not include
+        const tagWidth = doc.getTextWidth(cell.tag.text) + 4 + cell.tag.text.length * 0.3;
+        doc.setFillColor(...cell.tag.color);
+        doc.roundedRect(left, cursor, tagWidth, 3.6, 0.8, 0.8, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.text(cell.tag.text, left + 2, cursor + 2.6, { charSpace: 0.3 });
+        if (cell.note) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7);
+          doc.setTextColor(...INK);
+          doc.text(cell.note, left + tagWidth + 1.8, cursor + 2.6);
+        }
+      } else {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.4);
+        doc.setTextColor(...INK);
+        valueLines.forEach((line, lineIndex) => doc.text(line, left, cursor + 2.7 + lineIndex * 3.4));
+      }
+      cursor += (cell.tag ? 3.6 : Math.max(1, valueLines.length) * 3.4) + 0.6;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.3);
+      doc.setTextColor(75, 85, 99);
+      subLines.forEach((line, lineIndex) => doc.text(line, left, cursor + 1.9 + lineIndex * 2.5));
+      cellX += cellWidth;
+    });
+    doc.setLineWidth(0.2);
+  };
+
+  return { height, draw };
+}
+
+/** Full-width "Total amount in words" strip; returns the y where the next block can start. */
+function drawAmountInWords(doc: jsPDF, y: number, words: string): number {
+  const textWidth = CONTENT_WIDTH - 3.6 - 1.4 - 3.6;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.6);
+  const lines = doc.splitTextToSize(words, textWidth) as string[];
+  const height = 2.2 + 2.2 + 0.8 + lines.length * 3.6 + 2.2;
+
+  doc.setFillColor(...LIGHT_BG);
+  doc.setDrawColor(...BORDER);
+  doc.setLineWidth(0.25);
+  doc.roundedRect(PAGE_MARGIN, y, CONTENT_WIDTH, height, 1.2, 1.2, 'FD');
+  doc.setFillColor(...ACCENT);
+  doc.rect(PAGE_MARGIN, y, 1.4, height, 'F');
+
+  const left = PAGE_MARGIN + 1.4 + 3.6;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.2);
+  doc.setTextColor(...MUTED);
+  doc.text('TOTAL AMOUNT IN WORDS', left, y + 2.2 + 1.8, { charSpace: 0.25 });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.6);
+  doc.setTextColor(...NAVY);
+  lines.forEach((line, index) => doc.text(line, left, y + 2.2 + 2.2 + 0.8 + 2.7 + index * 3.6));
   doc.setLineWidth(0.2);
+  return y + height;
 }
 
 function ensurePageSpace(doc: jsPDF, y: number, requiredHeight: number): number {
@@ -494,28 +638,23 @@ function drawHeader(
     cursorY += 3;
   }
 
-  const cardWidth = 42;
-  const cardX = PAGE_WIDTH - PAGE_MARGIN - cardWidth;
-  const cardY = startY - 2;
-  const cardCenterX = cardX + cardWidth / 2;
+  // QR, PO number and date sit directly on the page - no card around them - centred in a column against the right margin.
+  const qrBlockWidth = 42;
+  const qrBlockCenterX = PAGE_WIDTH - PAGE_MARGIN - qrBlockWidth / 2;
   const qrSize = 16;
-  const qrY = cardY + 3;
+  const qrY = startY - 1;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  const poNoLines = doc.splitTextToSize(poNo, cardWidth - 6) as string[];
-  const poNoY = qrY + qrSize + 4;
-  const dateY = poNoY + (poNoLines.length - 1) * 3.6 + 4;
-  const cardHeight = dateY - cardY + 2.5;
-
-  doc.setFillColor(...LIGHT_BG);
-  doc.setDrawColor(...BORDER);
-  doc.roundedRect(cardX, cardY, cardWidth, cardHeight, 1.5, 1.5, 'FD');
+  const poNoLines = doc.splitTextToSize(poNo, qrBlockWidth) as string[];
+  const poNoY = qrY + qrSize + 3.6;
+  const dateY = poNoY + (poNoLines.length - 1) * 3.4 + 3.4;
+  const qrBlockBottom = dateY + 1;
 
   if (qrDataUrl) {
     try {
       doc.addImage(
         qrDataUrl,
-        cardX + (cardWidth - qrSize) / 2,
+        qrBlockCenterX - qrSize / 2,
         qrY,
         qrSize,
         qrSize,
@@ -528,16 +667,16 @@ function drawHeader(
   }
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
+  doc.setFontSize(8);
   doc.setTextColor(...NAVY);
-  doc.text(poNoLines, cardCenterX, poNoY, { align: 'center' });
+  doc.text(poNoLines, qrBlockCenterX, poNoY, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
+  doc.setFontSize(6.5);
   doc.setTextColor(...MUTED);
-  doc.text(`Date: ${formatDate(poDate)}`, cardCenterX, dateY, { align: 'center' });
+  doc.text(`Date: ${formatDate(poDate)}`, qrBlockCenterX, dateY, { align: 'center' });
 
-  const headerBottom = Math.max(cursorY, cardY + cardHeight) + 2;
+  const headerBottom = Math.max(cursorY, qrBlockBottom) + 2;
   doc.setDrawColor(...NAVY);
   doc.setLineWidth(0.8);
   doc.line(PAGE_MARGIN, headerBottom, PAGE_WIDTH - PAGE_MARGIN, headerBottom);
@@ -597,34 +736,74 @@ export async function createPOApprovalPdfDocument(
     ? approvedItems
     : Array.isArray(quotationItems) ? quotationItems : [];
 
-  const netCostTotal = items.reduce((sum, item) => sum + itemBase(item), 0);
-  const totalCost = items.reduce((sum, item) => sum + itemTotalCost(item), 0);
-  const itemsGrandTotal = items.reduce((sum, item) => sum + itemNetCost(item), 0);
-  const taxTotal = itemsGrandTotal - totalCost;
-  // Freight / other charges (with their own GST %) agreed on the approved quotation.
+  // GST is the sum of every line's own GST; the item total is net - discount + that GST.
+  const {
+    net: netCostTotal,
+    discount: discountTotal,
+    gst: taxTotal,
+    total: itemsGrandTotal,
+  } = calcPoItemTotals(items);
+  // Transportation / freight and other charges (with their own GST %) agreed on the approved quotation.
   const chargeAmount = (key: string) => toNumber(firstValue([poHeader, quotation ?? {}], [key]));
-  const freightAmount = chargeAmount('freight_charges');
+  // "To Pay" freight is paid by the receiver directly (nothing billed), so no freight amount or GST is ever added for it.
+  const freightType = String(firstValue([poHeader, quotation ?? {}], ['freight_type']) ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  const freightToPay = freightType === 'TO_PAY';
+  const freightAmount = freightToPay ? 0 : chargeAmount('freight_charges');
   const freightGstPct = chargeAmount('freight_gst_pct');
   const otherAmount = chargeAmount('other_charges');
   const otherGstPct = chargeAmount('other_charges_gst_pct');
-  const freightGst = freightAmount * (freightGstPct / 100);
-  const otherGst = otherAmount * (otherGstPct / 100);
-  // "To Pay" freight is paid by the receiver directly (nothing billed); only a note is printed for it.
-  const freightToPay = String(firstValue([poHeader, quotation ?? {}], ['freight_type']) ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_') === 'TO_PAY';
-  const grandTotal = itemsGrandTotal + freightAmount + freightGst + otherAmount + otherGst;
-  const discountTotal = items.reduce((sum, item) => sum + itemDiscount(item), 0);
+  const freightGst = round2(freightAmount * (freightGstPct / 100));
+  const otherGst = round2(otherAmount * (otherGstPct / 100));
+  // PAID = the supplier bills the freight (it is in the total); TO PAY = the receiver pays the transporter.
+  // Unknown (an old PO with no freight at all) shows nothing rather than guessing.
+  const freightKind: FreightKind | null = freightToPay ? 'TO_PAY' : (freightType === 'PAY' || freightAmount > 0) ? 'PAID' : null;
+  const freightChip = { text: freightKind === 'TO_PAY' ? 'TO PAY' : 'PAID', color: freightKind === 'TO_PAY' ? AMBER : ACCENT };
+  // Buyback (trade-in credit the supplier gives for the old asset) is taken off what is payable. A buyback amount with
+  // no availability flag still counts, because the quotation form zeroes the amount whenever buyback is switched off.
+  const buybackFlag = firstValue([poHeader, quotation ?? {}], ['buyback_available']);
+  const buybackAmount = buybackFlag === '' || isTruthyFlag(buybackFlag)
+    ? Math.max(0, round2(toNumber(firstValue([poHeader, quotation ?? {}], ['buyback_value']))))
+    : 0;
+  const grandTotal = round2(itemsGrandTotal + freightAmount + freightGst + otherAmount + otherGst - buybackAmount);
+  const totalInWords = amountInWords(grandTotal);
+
+  // Payment type = the Payment Terms picked on the quotation (Net 30, On Delivery, Advance 50% Balance on Delivery ...),
+  // with a note on whether an advance is required. Nothing is claimed when the quotation does not say.
+  const paymentTerms = String(firstValue([poHeader, quotation ?? {}], ['payment_terms']) || '').trim();
+  const advanceFlag = firstValue([poHeader, quotation ?? {}], ['advance_payment_required']);
+  const advanceRequired = advanceFlag !== '' && isTruthyFlag(advanceFlag);
+  const advancePct = toNumber(firstValue([poHeader, quotation ?? {}], ['advance_payment_pct']))
+    || toNumber(parseJSON<AnyRecord>(quotation?.advance_details, {}).advance_payment_pct);
+  const advanceNote = advanceFlag === '' ? ''
+    : advanceRequired ? (advancePct > 0 ? `Advance required: ${formatQuantity(advancePct)}%` : 'Advance required')
+      : 'No advance';
+  // The advance agreed on the Service Agreement behind a Service PO (sql/177): Returnable or Non-Returnable, plus the amount this
+  // PO carries. Goods POs have no such columns, so nothing is drawn for them.
+  const agreementAdvanceType = String(poHeader.advance_type ?? '').trim().toUpperCase();
+  const agreementAdvanceAmount = Math.max(0, round2(toNumber(poHeader.advance_amount)));
+  const agreementAdvanceLabel = agreementAdvanceType === 'RETURNABLE' ? 'Returnable advance'
+    : agreementAdvanceType === 'NON_RETURNABLE' ? 'Non-returnable advance' : '';
+  const requiredBy = firstValue([poHeader, pr ?? {}], ['pr_required_date', 'required_date', 'req_by_date']);
+  const prReference = String(firstValue([poHeader, pr ?? {}], ['po_pr_no', 'source_pr_no', 'pr_no']) || '');
 
   const poNo = String(poHeader.po_df_no
     ?? approvalData?.po_no
     ?? `${String(pr?.pr_no ?? '').replace(/^PR-?/, '')}-${Date.now().toString().slice(-4)}`);
   const poDate = poHeader.po_date ?? approvalData?.final_approved_on ?? new Date().toISOString();
   const companyName = String(poHeader.com_name ?? pr?.com_name ?? 'Company Name');
-  const branchName = displayBranchName(String(poHeader.brn_name ?? pr?.brn_name ?? poHeader.div_name ?? '-'));
+  // The Billing and Delivery Address box names the division, not the branch.
+  const divisionName = displayBranchName(String(firstValue([poHeader, pr ?? {}], ['div_name']) || '-'));
   const companyAddress = formatCompanyAddress(pr ?? {}, poHeader);
   const branchAddress = formatBranchAddress(pr ?? {}, poHeader);
   const vendorAddress = formatVendorAddress(vendor, quotation ?? {});
   const vendorName = String(vendor.vendor_name ?? vendor.company_name ?? quotation?.company_name ?? '-');
   const vendorGstNo = String(vendor.gst_no ?? quotation?.gst_no ?? '');
+  const vendorMobile = String(firstValue([vendor, quotation ?? {}], ['vendor_mobile', 'mobile_number', 'mobile', 'phone']) || '');
+  const vendorEmail = String(firstValue([vendor, quotation ?? {}], ['vendor_email', 'email']) || '');
+  // Contact at the delivery location = the PO branch's Phone / Email from the Branch master (po_header.brn_mobile /
+  // brn_email, sql/170). Branches without one - and Service PO headers, which do not return them - simply omit the line.
+  const deliveryPhone = String(firstValue([poHeader, pr ?? {}], ['brn_mobile']) || '');
+  const deliveryEmail = String(firstValue([poHeader, pr ?? {}], ['brn_email']) || '');
   const rawCompanyAddress = companyAddressValue(pr ?? {}, poHeader);
   const rawBranchAddress = branchAddressValue(pr ?? {}, poHeader);
   const companyGstNo = String(firstValue([poHeader, pr ?? {}], [
@@ -667,32 +846,59 @@ export async function createPOApprovalPdfDocument(
 
   const boxGap = 6;
   const boxWidth = (CONTENT_WIDTH - boxGap) / 2;
-  const deliveryRows: DetailRow[] = [
-    { label: 'Branch', value: branchName },
-    { label: 'Address', value: branchAddress || '-' },
-    { label: 'GST No.', value: branchGstNo || '-' },
-  ];
-  const vendorRows: DetailRow[] = [
-    { label: 'Vendor', value: vendorName },
-    { label: 'Address', value: vendorAddress || '-' },
-    { label: 'GST No.', value: vendorGstNo || '-' },
-  ];
-  const boxHeight = Math.max(
-    detailBoxHeight(doc, deliveryRows, boxWidth),
-    detailBoxHeight(doc, vendorRows, boxWidth),
-  );
-  cursorY = ensurePageSpace(doc, cursorY, boxHeight);
-  drawDetailBox(doc, PAGE_MARGIN, cursorY, boxWidth, boxHeight, 'Delivery Details', deliveryRows);
-  drawDetailBox(
-    doc,
-    PAGE_MARGIN + boxWidth + boxGap,
-    cursorY,
-    boxWidth,
-    boxHeight,
-    'Vendor Details',
-    vendorRows,
-  );
-  cursorY += boxHeight + 7;
+  const deliveryBlock = layoutParty(doc, {
+    title: 'Billing and Delivery Address',
+    name: divisionName,
+    address: branchAddress,
+    lines: [
+      { value: branchGstNo ? `GST No. ${branchGstNo}` : '' },
+      { tag: 'Ph', value: deliveryPhone },
+      { tag: 'Email', value: deliveryEmail },
+    ],
+  }, boxWidth);
+  const vendorBlock = layoutParty(doc, {
+    title: 'Vendor Details',
+    name: vendorName,
+    address: vendorAddress,
+    lines: [
+      { value: vendorGstNo ? `GST No. ${vendorGstNo}` : '' },
+      { tag: 'Ph', value: vendorMobile },
+      { tag: 'Email', value: vendorEmail },
+    ],
+  }, boxWidth);
+  const blockHeight = Math.max(deliveryBlock.height, vendorBlock.height);
+  cursorY = ensurePageSpace(doc, cursorY, blockHeight);
+  deliveryBlock.draw(PAGE_MARGIN, cursorY, blockHeight);
+  vendorBlock.draw(PAGE_MARGIN + boxWidth + boxGap, cursorY, blockHeight);
+  cursorY += blockHeight;
+
+  // Payment type / freight / required by - only the cells the PO has data for.
+  const stripCells: StripCell[] = [];
+  if (paymentTerms || advanceRequired) {
+    stripCells.push({ weight: 1.15, label: 'Payment type', value: paymentTerms || 'Advance', sub: advanceNote || undefined });
+  }
+  if (agreementAdvanceLabel && agreementAdvanceAmount > 0) {
+    stripCells.push({ weight: 1.15, label: 'Advance', value: formatMoney(agreementAdvanceAmount), sub: agreementAdvanceLabel });
+  }
+  if (freightKind) {
+    stripCells.push({
+      weight: 1.15,
+      label: 'Freight',
+      tag: freightChip,
+      note: freightKind === 'TO_PAY' ? 'paid by the receiver' : 'billed by the supplier',
+      sub: freightKind === 'TO_PAY' ? 'Paid by the receiver to the transporter on delivery' : 'Freight is included in this bill',
+    });
+  }
+  if (requiredBy) {
+    stripCells.push({ weight: 0.9, label: 'Required by', value: formatDate(requiredBy), sub: prReference || undefined });
+  }
+  if (stripCells.length > 0) {
+    const strip = layoutStrip(doc, stripCells, CONTENT_WIDTH);
+    cursorY = ensurePageSpace(doc, cursorY + 4, strip.height);
+    strip.draw(PAGE_MARGIN, cursorY);
+    cursorY += strip.height;
+  }
+  cursorY += 7;
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
@@ -712,8 +918,8 @@ export async function createPOApprovalPdfDocument(
       String(item.uom_name ?? item.unit_name ?? '-'),
       formatMoney(itemUnitPrice(item)),
       `${formatQuantity(item.discount_pct)}%\n${formatMoney(itemDiscount(item))}`,
-      `${formatQuantity(item.tax_pct)}%\n${formatMoney(toNumber(item?.net_cost))}`,
-      formatMoney(itemTotalCost(item)),
+      `${formatQuantity(item.tax_pct)}%\n${formatMoney(itemGst(item))}`,
+      formatMoney(itemLineTotal(item)),
     ];
   });
 
@@ -766,36 +972,53 @@ export async function createPOApprovalPdfDocument(
 
   const tableDoc = doc as jsPDF & { lastAutoTable?: { finalY: number } };
   cursorY = (tableDoc.lastAutoTable?.finalY ?? cursorY) + 7;
-  cursorY = ensurePageSpace(doc, cursorY, 55);
 
   const totalsWidth = 78;
   const totalsX = PAGE_WIDTH - PAGE_MARGIN - totalsWidth;
-  const totalRows: string[][] = [
-    ['Net Cost', formatMoney(netCostTotal)],
-    ['Discount', `- ${formatMoney(discountTotal)}`],
-    ['GST', formatMoney(taxTotal)],
+  type TotalRow = { label: string; value: string; chip?: { text: string; color: [number, number, number] } };
+  const totalRows: TotalRow[] = [
+    { label: 'Net Cost', value: formatMoney(netCostTotal) },
+    { label: 'Discount', value: `- ${formatMoney(discountTotal)}` },
+    { label: 'GST', value: formatMoney(taxTotal) },
   ];
   if (freightAmount > 0) {
-    totalRows.push(['Freight Charges', formatMoney(freightAmount)]);
-    if (freightGstPct > 0) totalRows.push([`GST on Freight (${formatQuantity(freightGstPct)}%)`, formatMoney(freightGst)]);
+    totalRows.push({ label: 'Transportation / Freight', value: formatMoney(freightAmount), chip: freightChip });
+    if (freightGstPct > 0) totalRows.push({ label: `GST on Freight (${formatQuantity(freightGstPct)}%)`, value: formatMoney(freightGst) });
+  } else if (freightKind === 'TO_PAY') {
+    // Nothing is billed for it: the receiver pays the transporter, so it is not part of the total.
+    totalRows.push({ label: 'Transportation / Freight', value: 'Not billed', chip: freightChip });
   }
-  if (freightToPay && freightAmount <= 0) totalRows.push(['Freight', 'To Pay']);
   if (otherAmount > 0) {
-    totalRows.push(['Other Charges', formatMoney(otherAmount)]);
-    if (otherGstPct > 0) totalRows.push([`GST on Other (${formatQuantity(otherGstPct)}%)`, formatMoney(otherGst)]);
+    totalRows.push({ label: 'Other Charges', value: formatMoney(otherAmount) });
+    if (otherGstPct > 0) totalRows.push({ label: `GST on Other (${formatQuantity(otherGstPct)}%)`, value: formatMoney(otherGst) });
   }
+  if (buybackAmount > 0) totalRows.push({ label: 'Buyback', value: `- ${formatMoney(buybackAmount)}` });
   const ROW_H = 5;
   const BAND_H = 8;
   const totalsHeight = 4.5 + totalRows.length * ROW_H + BAND_H;
+  // Totals, then the amount-in-words strip under them (about 15 mm for two lines) must stay on one page.
+  cursorY = ensurePageSpace(doc, cursorY, totalsHeight + 22);
   doc.setDrawColor(...BORDER);
   doc.setLineWidth(0.2);
   doc.rect(totalsX, cursorY, totalsWidth, totalsHeight, 'S');
-  totalRows.forEach(([label, value], index) => {
+  totalRows.forEach(({ label, value, chip }, index) => {
     const rowY = cursorY + 4.5 + (index * ROW_H);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
     doc.text(label, totalsX + 3, rowY);
+    if (chip) {
+      const chipX = totalsX + 3 + doc.getTextWidth(label) + 1.6;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6);
+      const chipWidth = doc.getTextWidth(chip.text) + 2.4 + chip.text.length * 0.2; // + letter-spacing
+      doc.setFillColor(...chip.color);
+      doc.roundedRect(chipX, rowY - 2.6, chipWidth, 3, 0.8, 0.8, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.text(chip.text, chipX + 1.2, rowY - 0.5, { charSpace: 0.2 });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+    }
     doc.setTextColor(31, 41, 55);
     doc.text(value, totalsX + totalsWidth - 3, rowY, { align: 'right' });
   });
@@ -835,7 +1058,9 @@ export async function createPOApprovalPdfDocument(
   doc.text('Total Cost', totalsX + 3, grandY + 5.5);
   doc.text(formatMoney(grandTotal), totalsX + totalsWidth - 3, grandY + 5.5, { align: 'right' });
 
-  cursorY = grandY + 14;
+  // The bank block is at least as tall as its three rows; the totals block is taller once it has more rows.
+  const blockBottom = cursorY + Math.max(totalsHeight, bankDetails ? BAND_H + 5 + 3 * ROW_H : 0);
+  cursorY = drawAmountInWords(doc, blockBottom + 4, totalInWords) + 6;
   if (resolvedTerms && resolvedTerms.length > 0) {
     cursorY = drawTermsBlock(doc, cursorY, resolvedTerms);
   }

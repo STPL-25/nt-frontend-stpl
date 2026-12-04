@@ -205,6 +205,9 @@ const GRNCard: React.FC<{
                     <TableCell className="text-xs text-muted-foreground/70">{idx + 1}</TableCell>
                     <TableCell>
                       <p className="text-sm font-medium">{item.prod_name}</p>
+                      {item.source_po_no && item.source_po_no !== grn.po_no && (
+                        <p className="text-[10px] font-medium text-primary/80">from PO {item.source_po_no}</p>
+                      )}
                       {item.specification && (
                         <p className="text-xs text-muted-foreground/70">{item.specification}</p>
                       )}
@@ -224,7 +227,9 @@ const GRNCard: React.FC<{
                       {item.excess_status === 'Pending Approval' && (
                         <p className="font-medium text-amber-700">{item.hold_qty} above PO — awaiting approval</p>
                       )}
-                      {item.excess_status === 'Accepted' && <p className="text-green-700">Excess over PO accepted</p>}
+                      {item.excess_status === 'Accepted' && (
+                        <p className="text-green-700">Excess over PO accepted{item.amendment_po_no ? ` — PO ${item.amendment_po_no} raised` : ''}</p>
+                      )}
                       {item.excess_status === 'Rejected' && <p className="font-medium text-red-600">Excess over PO rejected — return to supplier</p>}
                       {!Number(item.shortage_qty) && !Number(item.excess_qty) && !item.excess_status && '—'}
                     </TableCell>

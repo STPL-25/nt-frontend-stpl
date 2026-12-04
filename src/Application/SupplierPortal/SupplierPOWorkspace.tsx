@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { Package, ChevronRight, RefreshCw, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import SidebarDetailLayout from '@/LayoutComponent/SidebarDetailLayout';
-import { DetailEmptyState, FilterChips, SearchInput, SelectableCard, StatusPill } from '@/CustomComponent/ServiceComponents/ServiceParts';
+import { AdvanceBadge, DetailEmptyState, FilterChips, SearchInput, SelectableCard, StatusPill } from '@/CustomComponent/ServiceComponents/ServiceParts';
 import { cn } from '@/lib/utils';
 import { supplierAxios, supplierGetPOs, type SupplierPOListItem } from '@/Services/SupplierService';
 import SupplierPODetail from './SupplierPODetail';
@@ -111,6 +111,7 @@ const SupplierPOWorkspace: React.FC<Props> = ({ initialSelected, onDispatch }) =
                 <span className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   {isAccepted(po) ? <StatusPill tone="success">Accepted</StatusPill> : <StatusPill tone="warning">Awaiting your acceptance</StatusPill>}
                   {po.dispatch_count > 0 && <StatusPill tone="info">{po.dispatch_count} dispatched</StatusPill>}
+                  <AdvanceBadge row={po} />
                 </span>
                 <span className="mt-3 block space-y-1 text-xs">
                   <span className="flex justify-between gap-3"><span className="text-muted-foreground">Ordered</span><span className="font-medium">{formatDate(po.po_date)}</span></span>

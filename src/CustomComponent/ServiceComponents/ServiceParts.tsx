@@ -8,14 +8,14 @@ import {
 } from '@/components/ui/dialog';
 import {
   CheckCircle2, XCircle, Clock, Check, Repeat, Wallet, Layers, Search, X, ListChecks, Landmark, Users,
-  ArrowRightCircle, ArrowLeftCircle, History, User, Pencil,
+  ArrowRightCircle, ArrowLeftCircle, History, User, Pencil, HandCoins, Undo2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { SpaceLogoLoader } from '@/CustomComponent/LoadingComponents/Loading';
 import {
-  AGREEMENT_TYPE_LABEL, TONE, computeAmount, formatDate, formatINR,
-  type ApprovalAction, type ApprovalRoute, type ServiceAgreementKind, type SupplierShare, type Tone,
+  AGREEMENT_TYPE_LABEL, ADVANCE_TYPE_HINT, TONE, advanceTypeLabel, computeAmount, formatDate, formatINR, hasAdvance, isAdvanceType,
+  type AdvanceFields, type ApprovalAction, type ApprovalRoute, type ServiceAgreementKind, type SupplierShare, type Tone,
 } from '@/CustomComponent/ServiceComponents/serviceUtils';
 
 // Shared presentational pieces for the Service Agreement / Service PO screens
@@ -54,6 +54,32 @@ export function TypeBadge({ type, className }: { type?: string; className?: stri
     )}>
       <Icon className="h-3 w-3" />
       {AGREEMENT_TYPE_LABEL[known]}
+    </span>
+  );
+}
+
+// ─── Advance (sql/177) ─────────────────────────────────────────────────────
+
+const ADVANCE_TONE = { RETURNABLE: 'info', NON_RETURNABLE: 'violet' } as const;
+
+/**
+ * The advance an agreement / Service PO carries, as one chip: "Returnable Advance · ₹50,000". Renders nothing when there is none,
+ * so a list can drop it in unconditionally. Pass `showNone` where "no advance" is itself worth saying (a detail panel).
+ */
+export function AdvanceBadge({ row, showNone, className }: { row?: AdvanceFields | null; showNone?: boolean; className?: string }) {
+  if (!hasAdvance(row)) {
+    return showNone ? <span className={cn('text-sm font-normal text-muted-foreground', className)}>No advance</span> : null;
+  }
+  const type = row!.advance_type as keyof typeof ADVANCE_TONE;
+  const Icon = type === 'RETURNABLE' ? Undo2 : HandCoins;
+  return (
+    <span
+      className={cn('inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium', TONE[ADVANCE_TONE[type]], className)}
+      title={isAdvanceType(type) ? `${advanceTypeLabel(row)} - ${ADVANCE_TYPE_HINT[type]}` : undefined}
+    >
+      <Icon className="h-3 w-3 shrink-0" />
+      <span className="truncate">{advanceTypeLabel(row)}</span>
+      <span className="font-semibold tabular-nums">{formatINR(row!.advance_amount)}</span>
     </span>
   );
 }

@@ -229,7 +229,7 @@ const RegisterTab: React.FC<Props> = ({
               <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
                 <IconTile icon={PackageSearch} className="h-12 w-12 rounded-full" iconClassName="h-5 w-5" />
                 <p className="max-w-[240px] text-sm text-muted-foreground">
-                  {rows.every(r => r.in_use_qty <= 0 && r.service_qty <= 0) ? 'No assets in use. Non-Regular items appear here once they are issued to a department.' : 'Nothing matches these filters.'}
+                  {rows.every(r => r.in_use_qty <= 0 && r.service_qty <= 0) ? 'No assets in use. Asset items appear here once they are issued to a department.' : 'Nothing matches these filters.'}
                 </p>
               </div>
             ) : (
@@ -275,7 +275,7 @@ const RegisterTab: React.FC<Props> = ({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <h2 id="asset-selected" className="text-xl font-semibold leading-snug tracking-tight">{current.item_name}</h2>
-                      <Pill tone="slate">Non-Regular</Pill>
+                      <Pill tone="slate">Asset</Pill>
                     </div>
                     <p className="mt-1 text-sm text-muted-foreground">
                       {current.item_code}{current.category ? ` · ${current.category}` : ''}

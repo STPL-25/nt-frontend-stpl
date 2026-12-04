@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import type { ConditionLookups } from '@/Application/RoleApproval/approvalConditions';
 import {
-  formatWhen,
+  formatWhen, forwardHasNoTarget,
   type ApprovalContext, type EditDraft, type PrAction,
 } from '@/Application/PR/prApprovalContext';
 import { ApprovalPath, ApprovalActivity } from './PrApprovalPath';
@@ -319,6 +319,11 @@ function PRDetailPanel({
             <Button onClick={() => handleAction('forward')} variant="outline" className={cn(decideBtn, 'gap-1.5')}>
               <ArrowRightCircle className="h-4 w-4" />{short ? 'Forward' : 'Forward to higher stage'}
             </Button>
+          )}
+          {forwardHasNoTarget(context) && (
+            <p data-testid="forward-no-target" className="rounded-lg bg-muted/60 px-3 py-2 text-center text-xs text-muted-foreground">
+              Forward is turned on for this stage, but this workflow has no higher stage to forward to. Add a later stage in Approval Workflows to use it.
+            </p>
           )}
           {summary.can_approve && summary.can_send_back && (
             <Button onClick={() => handleAction('send_back')} variant="outline" className={cn(decideBtn, 'gap-1.5')}>

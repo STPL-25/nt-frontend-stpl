@@ -73,6 +73,22 @@ describe('SupplierPODetail amounts', () => {
     expect(screen.getByTestId('po-grand-total').textContent).toBe('₹16,716.00');
   });
 
+  it('shows the advance the Service Agreement carries (type + this PO\'s amount) in its own panel', async () => {
+    h.get.mockResolvedValue({ data: { data: { ...detail([NEW_LINE]), advance_type: 'RETURNABLE', advance_amount: 25000 } } });
+    render(<SupplierPODetail po_basic_sno={1136} onDispatch={vi.fn()} />);
+    await waitFor(() => screen.getByTestId('po-grand-total'));
+    const panel = screen.getByTestId('po-advance');
+    expect(within(panel).getAllByText('Returnable Advance').length).toBeGreaterThan(0);
+    expect(within(panel).getAllByText('₹25,000').length).toBeGreaterThan(0);
+  });
+
+  it('shows no advance panel on a PO without one', async () => {
+    await renderPO([NEW_LINE]);
+    expect(screen.queryByTestId('po-advance')).toBeNull();
+    expect(screen.queryByText('Returnable Advance')).toBeNull();
+    expect(screen.queryByText('Non-Returnable Advance')).toBeNull();
+  });
+
   it('still renders sensibly against a payload from before sql/89 (no GST fields): no breakdown, dashes for GST, plain total', async () => {
     const { discount_pct, tax_pct, taxable_amount, tax_amount, ...old } = NEW_LINE;
     await renderPO([{ ...old, total_amount: 42000 }]);

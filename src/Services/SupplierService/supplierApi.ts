@@ -208,6 +208,9 @@ export interface SupplierPOListItem {
   po_pdf_url: string | null;
   com_name: string | null;
   dispatch_count: number;
+  /** RETURNABLE / NON_RETURNABLE when the Service Agreement behind this PO carries an advance (sql/177); otherwise null. */
+  advance_type?: string | null;
+  advance_amount?: number | null;
 }
 
 export interface SupplierPOItem {
@@ -244,6 +247,9 @@ export interface SupplierPODetail {
   po_pdf_url: string | null;
   com_name: string | null;
   vendor_name: string | null;
+  /** This supplier's advance on the PO (Returnable / Non-Returnable), copied from the Service Agreement (sql/177). */
+  advance_type?: string | null;
+  advance_amount?: number | null;
   /** Raw FOR JSON PATH string from MSSQL — parse before use. */
   items: string | SupplierPOItem[];
 }

@@ -280,7 +280,10 @@ export function CustomInputField({
                 <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+            {/* As wide as the box it opens from (at least 22rem, never wider than the screen); a long option wraps onto more
+                lines so all of it can be read. This was `w-[--radix-popover-trigger-width]`, which Tailwind v4 does not
+                generate, so the list sized itself to its longest option and ran to the edge of the page. */}
+            <PopoverContent className="w-[var(--radix-popover-trigger-width)] min-w-[22rem] max-w-[calc(100vw-2rem)] p-0" align="start">
               <SearchSelectList
                 label={label}
                 options={optionsArray}

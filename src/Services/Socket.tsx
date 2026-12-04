@@ -116,6 +116,7 @@ export const SOCKET_PT_SPLIT_UPDATED    = "pt:split:updated";
 // ── GRN / Gate Entry room + real-time events ──────────────────────────────────
 export const SOCKET_JOIN_GRN  = "join-grn";
 export const SOCKET_LEAVE_GRN = "leave-grn";
+export const SOCKET_PO_FAMILY_CHANGED = "po_family:changed";   // a PO was merged / split / given a child PO (grn-service sql/102)
 export const SOCKET_GRN_CREATED             = "grn:created";
 export const SOCKET_GRN_DRAFT_NEW           = "grn:draft:new";
 export const SOCKET_GRN_DRAFT_UPDATED       = "grn:draft:updated";
